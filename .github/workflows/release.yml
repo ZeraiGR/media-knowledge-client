@@ -131,6 +131,6 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           python3 scripts/manifest.py "$TAG" dist
-          printf 'Создайте чат и выберите «Добавить» → «Добавить запись». Поддерживаются MP4 до 1 ГиБ. Старые видео находятся в чате «Медиатека». Тема и проверка обновлений доступны в настройках. Требуются Tailscale и API 0.1.2 или новее. Пакеты macOS и Windows не подписаны. Установка на iOS пока недоступна.\n' > release.md
+          printf 'Исправлено падение Android при выборе больших MP4. Видео до 1 ГиБ копируется небольшими блоками. На телефоне нужно свободное место для временной копии. Установите обновление поверх 0.1.6. Требуются Tailscale и API 0.1.2 или новее. Пакеты macOS и Windows не подписаны. Установка на iOS пока недоступна.\n' > release.md
           gh release create "$TAG" dist/* --title "$TAG" --notes-file release.md --draft --verify-tag
           gh release edit "$TAG" --draft=false --latest

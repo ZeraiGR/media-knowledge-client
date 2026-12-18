@@ -13,7 +13,11 @@ The chat client requires API v0.1.2 or later. Open an existing chat or choose
 “Создать чат” in the active folder. Videos from v0.1.5 appear under “Медиатека”.
 Choose “Добавить” → “Добавить запись”, select one MP4 up to 1 GiB, enter a title
 and optional description, tap “Сохранить” and keep the app open.
-The platform picker may create a temporary copy. Video bytes stream directly
+On Android the picker copies video in 64 KiB blocks to private cache, so
+leave enough free space for the file. Only its path and display name cross
+the Flutter channel. Replacing or removing the file or closing the editor
+clears the temporary copy. After a process interruption the next Android
+video selection clears leftovers. Video bytes stream directly
 to S3. After confirmation, tap the video in the chat. If confirmation fails,
 retry while the form stays open. This does not repeat the upload.
 

@@ -8,6 +8,30 @@ import 'package:flutter/services.dart';
 import 'design.dart';
 import 'library_api.dart';
 
+// Only this type owns a temporary copy. Desktop paths refer to the original.
+class AndroidVideoFile extends XFile {
+  AndroidVideoFile._(super.path, this.name);
+
+  @override
+  final String name;
+
+  static Future<AndroidVideoFile?> pick() async {
+    final metadata = await const MethodChannel(
+      'media_knowledge/video',
+    ).invokeMapMethod<String, String>('pick');
+    if (metadata == null) return null;
+    return AndroidVideoFile._(metadata['path']!, metadata['name']!);
+  }
+
+  Future<void> discard() async {
+    try {
+      await File(path).delete();
+    } on FileSystemException {
+      // Android can evict cache files before the form closes.
+    }
+  }
+}
+
 Future<File?> coverFile(String id) async {
   if (!RegExp(r'^[a-f0-9]{32}$').hasMatch(id)) return null;
   final dir = await getApplicationCacheDirectory();
@@ -42,28 +66,38 @@ class _RecordFormState extends State<RecordForm> {
   String? error;
   int size = 0;
   bool busy = false;
+  bool picking = false;
   double progress = 0;
   VideoEntry? pending;
   String suggested = '';
   @override
   void dispose() {
+    if (file case AndroidVideoFile temp) unawaited(temp.discard());
     title.dispose();
     description.dispose();
     super.dispose();
   }
 
   Future<void> pick() async {
+    if (picking || busy || pending != null) return;
+    setState(() {
+      picking = true;
+      error = null;
+    });
+    XFile? selected;
     try {
-      final selected = await openFile(
-        acceptedTypeGroups: const [
-          XTypeGroup(
-            label: 'MP4',
-            extensions: ['mp4'],
-            mimeTypes: ['video/mp4'],
-            uniformTypeIdentifiers: ['public.mpeg-4'],
-          ),
-        ],
-      );
+      selected = Platform.isAndroid
+          ? await AndroidVideoFile.pick()
+          : await openFile(
+              acceptedTypeGroups: const [
+                XTypeGroup(
+                  label: 'MP4',
+                  extensions: ['mp4'],
+                  mimeTypes: ['video/mp4'],
+                  uniformTypeIdentifiers: ['public.mpeg-4'],
+                ),
+              ],
+            );
       if (selected == null || !mounted) return;
       final length = await selected.length();
       if (!mounted) return;
@@ -82,6 +116,7 @@ class _RecordFormState extends State<RecordForm> {
             .runes
             .take(180),
       );
+      if (file case AndroidVideoFile temp) unawaited(temp.discard());
       setState(() {
         file = selected;
         size = length;
@@ -91,17 +126,33 @@ class _RecordFormState extends State<RecordForm> {
         }
         suggested = name;
       });
+    } on PlatformException catch (e) {
+      if (mounted) {
+        setState(
+          () => error = switch (e.code) {
+            'invalid' => 'Выберите непустое видео MP4 размером до 1 ГиБ.',
+            'space' =>
+              'Не хватает места для временной копии видео. Освободите место и повторите попытку.',
+            _ => 'Не удалось прочитать файл. Выберите его ещё раз.',
+          },
+        );
+      }
     } catch (_) {
       if (mounted) {
         setState(
           () => error = 'Не удалось прочитать файл. Выберите его ещё раз.',
         );
       }
+    } finally {
+      if (selected is AndroidVideoFile && !identical(file, selected)) {
+        await selected.discard();
+      }
+      if (mounted) setState(() => picking = false);
     }
   }
 
   Future<void> save() async {
-    if (busy) return;
+    if (busy || picking) return;
     FocusScope.of(context).unfocus();
     if (file == null || title.text.trim().isEmpty) {
       setState(() => error = 'Укажите название и выберите видео MP4.');
@@ -175,7 +226,7 @@ class _RecordFormState extends State<RecordForm> {
 
   @override
   Widget build(BuildContext context) {
-    final locked = busy || pending != null;
+    final locked = busy || picking || pending != null;
     final colors = Theme.of(context).colorScheme;
     return PopScope(
       canPop: false,
@@ -229,7 +280,7 @@ class _RecordFormState extends State<RecordForm> {
                                 borderRadius: BorderRadius.circular(12),
                               ),
                               child: InkWell(
-                                onTap: pick,
+                                onTap: picking ? null : pick,
                                 borderRadius: BorderRadius.circular(12),
                                 child: Container(
                                   constraints: const BoxConstraints(
@@ -321,6 +372,9 @@ class _RecordFormState extends State<RecordForm> {
                                   IconButton(
                                     tooltip: 'Убрать выбранный файл',
                                     onPressed: () => setState(() {
+                                      if (file case AndroidVideoFile temp) {
+                                        unawaited(temp.discard());
+                                      }
                                       file = null;
                                       error = null;
                                     }),
@@ -354,14 +408,17 @@ class _RecordFormState extends State<RecordForm> {
                       children: [
                         if (error != null)
                           Text(error!, style: TextStyle(color: colors.error)),
+                        if (picking) const LinearProgressIndicator(),
                         if (busy)
                           LinearProgressIndicator(
                             value: pending != null ? null : progress,
                           ),
                         FilledButton(
-                          onPressed: busy ? null : save,
+                          onPressed: busy || picking ? null : save,
                           child: Text(
-                            busy
+                            picking
+                                ? 'Подготовка видео…'
+                                : busy
                                 ? pending != null
                                       ? 'Подтверждаем…'
                                       : 'Загрузка · ${(progress * 100).floor()} %'
