@@ -75,6 +75,37 @@ void main() {
   });
 
   testWidgets(
+    'a chat recording restores its position and accepts a timed note on a small phone',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 680);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final videoId = 'a' * 32;
+      final url =
+          'https://storage.yandexcloud.net/example/videos/$videoId.mp4?X-Amz-Signature=${'b' * 64}';
+      SharedPreferences.setMockInitialValues({
+        'video.positionMs.$videoId.mp4': 89000,
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          home: S3Player(videoId: videoId, requestLink: () async => url),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('01:29'), findsOneWidget);
+      expect(player.playing, isFalse);
+      await tester.tap(find.byTooltip('Добавить'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'Деталь урока');
+      await tester.tap(find.text('Сохранить'));
+      await tester.pumpAndSettle();
+      expect(find.text('Деталь урока'), findsOneWidget);
+      expect(find.text('1:29'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
     'a stream error refreshes once at the last frame, then awaits retry',
     (tester) async {
       var requests = 0;

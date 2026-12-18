@@ -4,12 +4,25 @@ Flutter client for a private video library. The app checks for stable releases a
 
 ## Upload and watch
 
-Connect through Tailscale as the owner and enter the private HTTPS server origin.
-The library requires the configured Media Knowledge API v0.1.1 or later.
-Tap “Добавить видео”, choose an MP4 up to 1 GiB and keep the app open.
+Connect through Tailscale as the owner. On a new installation tap “Подключить
+медиатеку” and paste the private HTTPS origin. Existing installations reuse
+the saved origin. To change it, open “Настройки” → “Участники и доступ” →
+“Подключение”. Update checks live under “О приложении и обновления”.
+
+The chat client requires API v0.1.2 or later. Open an existing chat or choose
+“Создать чат” in the active folder. Videos from v0.1.5 appear under “Медиатека”.
+Choose “Добавить” → “Добавить запись”, select one MP4 up to 1 GiB, enter a title
+and optional description, tap “Сохранить” and keep the app open.
 The platform picker may create a temporary copy. Video bytes stream directly
-to S3. After the server confirms the object, tap “Смотреть” or select the
-video from the list. If confirmation fails, retry while the app stays open.
+to S3. After confirmation, tap the video in the chat. If confirmation fails,
+retry while the form stays open. This does not repeat the upload.
+
+Swipe a chat left to edit or remove it. Removing a chat moves its videos to
+the default chat. Long press to pin it, reorder it or change its photo.
+Chat names, folder assignments and videos live on the server. Empty folders,
+chat order, pins, profile name, photos, theme, annotations and playback progress
+are device-local. Android generates a cached preview when adding a video.
+The current release is owner-only. Text posts and public sharing are unavailable.
 
 The player resumes at the saved position and waits for Play. Progress belongs
 to this device. The client can request a fresh URL for the same video on a
@@ -62,7 +75,7 @@ cross-device synchronization is involved.
 
 ## Server connection
 
-Enter the private HTTPS origin of the Tailscale service in the app and press Connect. The address is saved locally after a successful readiness check. Each device needs Tailscale access. No personal hostname is embedded in the public build.
+The address is saved locally after a successful readiness check. Each device needs Tailscale access. No personal hostname is embedded in the public build.
 
 ## Releases
 

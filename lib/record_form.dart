@@ -1,0 +1,411 @@
+import 'dart:async';
+import 'dart:io';
+import 'package:file_selector/file_selector.dart';
+import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:flutter/services.dart';
+import 'design.dart';
+import 'library_api.dart';
+
+Future<File?> coverFile(String id) async {
+  if (!RegExp(r'^[a-f0-9]{32}$').hasMatch(id)) return null;
+  final dir = await getApplicationCacheDirectory();
+  return File('${dir.path}/cover-$id.jpg');
+}
+
+Future<void> cacheCover(XFile source, String id) async {
+  if (!Platform.isAndroid) return;
+  try {
+    final file = await coverFile(id);
+    if (file == null) return;
+    final bytes = await const MethodChannel(
+      'media_knowledge/cover',
+    ).invokeMethod<Uint8List>('preview', source.path);
+    if (bytes != null) await file.writeAsBytes(bytes);
+  } catch (_) {
+    /* The original video is still available without its cached preview. */
+  }
+}
+
+class RecordForm extends StatefulWidget {
+  const RecordForm(this.api, this.chat, {super.key});
+  final LibraryApi api;
+  final Chat chat;
+  @override
+  State<RecordForm> createState() => _RecordFormState();
+}
+
+class _RecordFormState extends State<RecordForm> {
+  final title = TextEditingController(), description = TextEditingController();
+  XFile? file;
+  String? error;
+  int size = 0;
+  bool busy = false;
+  double progress = 0;
+  VideoEntry? pending;
+  String suggested = '';
+  @override
+  void dispose() {
+    title.dispose();
+    description.dispose();
+    super.dispose();
+  }
+
+  Future<void> pick() async {
+    try {
+      final selected = await openFile(
+        acceptedTypeGroups: const [
+          XTypeGroup(
+            label: 'MP4',
+            extensions: ['mp4'],
+            mimeTypes: ['video/mp4'],
+            uniformTypeIdentifiers: ['public.mpeg-4'],
+          ),
+        ],
+      );
+      if (selected == null || !mounted) return;
+      final length = await selected.length();
+      if (!mounted) return;
+      if (length <= 0 ||
+          length > 1 << 30 ||
+          !selected.name.toLowerCase().endsWith('.mp4')) {
+        setState(
+          () => error = 'Выберите непустое видео MP4 размером до 1 ГиБ.',
+        );
+        return;
+      }
+      final name = String.fromCharCodes(
+        selected.name
+            .substring(0, selected.name.length - 4)
+            .trim()
+            .runes
+            .take(180),
+      );
+      setState(() {
+        file = selected;
+        size = length;
+        error = null;
+        if (title.text.trim().isEmpty || title.text == suggested) {
+          title.text = name;
+        }
+        suggested = name;
+      });
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () => error = 'Не удалось прочитать файл. Выберите его ещё раз.',
+        );
+      }
+    }
+  }
+
+  Future<void> save() async {
+    if (busy) return;
+    FocusScope.of(context).unfocus();
+    if (file == null || title.text.trim().isEmpty) {
+      setState(() => error = 'Укажите название и выберите видео MP4.');
+      return;
+    }
+    setState(() {
+      busy = true;
+      progress = 0;
+      error = null;
+    });
+    try {
+      pending ??= await widget.api.upload(
+        file!,
+        (v) {
+          if (mounted) setState(() => progress = v);
+        },
+        nameOverride: title.text.trim(),
+        description: description.text.trim(),
+        chatId: widget.chat.id,
+      );
+      if (!mounted) return;
+      setState(() {});
+      await widget.api.complete(pending!.id);
+      await cacheCover(
+        file!,
+        pending!.id,
+      ).timeout(const Duration(seconds: 3), onTimeout: () {});
+      if (mounted) Navigator.pop(context, pending);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          busy = false;
+          error = pending != null
+              ? 'Файл передан. Повторите подтверждение.'
+              : e is LibraryError
+              ? e.message
+              : 'Не удалось загрузить файл. Проверьте соединение и повторите попытку.';
+        });
+      }
+    }
+  }
+
+  Future<void> back() async {
+    if (busy) return;
+    if (file != null || title.text.isNotEmpty || description.text.isNotEmpty) {
+      final leave = await panel<bool>(
+        context,
+        'Выйти без сохранения?',
+        Builder(
+          builder: (ctx) => Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (pending != null)
+                const Text('Подтверждение загрузки будет потеряно.'),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Продолжить редактирование'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('Не сохранять'),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (leave != true || !mounted) return;
+    }
+    if (mounted) Navigator.pop(context);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final locked = busy || pending != null;
+    final colors = Theme.of(context).colorScheme;
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (popped, _) {
+        if (!popped) back();
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          toolbarHeight: 44,
+          leadingWidth: 66,
+          leading: IconButton(
+            padding: const EdgeInsets.only(left: 18),
+            onPressed: busy ? null : back,
+            tooltip: 'Назад',
+            icon: const Icon(LucideIcons.arrowLeft, size: 18),
+          ),
+          title: const Text('Добавить запись'),
+          bottom: const PreferredSize(
+            preferredSize: Size.fromHeight(1),
+            child: Divider(),
+          ),
+        ),
+        body: SafeArea(
+          child: Align(
+            alignment: Alignment.topCenter,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 620),
+              child: Column(
+                children: [
+                  Expanded(
+                    child: ListView(
+                      padding: const EdgeInsets.fromLTRB(16, 18, 16, 24),
+                      children: [
+                        const FieldLabel('Название'),
+                        TextField(
+                          controller: title,
+                          enabled: !locked,
+                          maxLength: 180,
+                          decoration: const InputDecoration(counterText: ''),
+                        ),
+                        const SizedBox(height: 14),
+                        const FieldLabel('Аудио или видео'),
+                        if (file == null)
+                          CustomPaint(
+                            foregroundPainter: _DropBorder(
+                              colors.onSurfaceVariant,
+                            ),
+                            child: Material(
+                              color: colors.surfaceContainer,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: InkWell(
+                                onTap: pick,
+                                borderRadius: BorderRadius.circular(12),
+                                child: Container(
+                                  constraints: const BoxConstraints(
+                                    minHeight: 114,
+                                  ),
+                                  child: Column(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      Container(
+                                        width: 40,
+                                        height: 40,
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xffe7edf2),
+                                          borderRadius: BorderRadius.circular(
+                                            12,
+                                          ),
+                                        ),
+                                        child: const Icon(
+                                          LucideIcons.cloudUpload,
+                                          size: 22,
+                                          color: Color(0xff8793a2),
+                                        ),
+                                      ),
+                                      const SizedBox(height: 8),
+                                      const Text(
+                                        'Выбрать файл',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w500,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          )
+                        else
+                          Container(
+                            padding: const EdgeInsets.all(14),
+                            decoration: BoxDecoration(
+                              color: colors.surfaceContainer,
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(color: colors.outlineVariant),
+                            ),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Icon(
+                                  LucideIcons.fileVideoCamera,
+                                  size: 24,
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        file!.name,
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                      Text(
+                                        size < 1048576
+                                            ? '${(size / 1024).ceil()} КБ'
+                                            : '${(size / 1048576).toStringAsFixed(1)} МБ',
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          color: colors.onSurfaceVariant,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 8),
+                                      if (!locked)
+                                        OutlinedButton(
+                                          onPressed: pick,
+                                          style: OutlinedButton.styleFrom(
+                                            shape: RoundedRectangleBorder(
+                                              borderRadius:
+                                                  BorderRadius.circular(6),
+                                            ),
+                                          ),
+                                          child: const Text('Заменить файл'),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                                if (!locked)
+                                  IconButton(
+                                    tooltip: 'Убрать выбранный файл',
+                                    onPressed: () => setState(() {
+                                      file = null;
+                                      error = null;
+                                    }),
+                                    icon: const Icon(LucideIcons.x, size: 16),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        const SizedBox(height: 14),
+                        const FieldLabel('Описание'),
+                        TextField(
+                          controller: description,
+                          style: const TextStyle(fontSize: 16, height: 1.3),
+                          enabled: !locked,
+                          maxLength: 600,
+                          minLines: 3,
+                          maxLines: 8,
+                          decoration: const InputDecoration(counterText: ''),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const Divider(),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 10,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (error != null)
+                          Text(error!, style: TextStyle(color: colors.error)),
+                        if (busy)
+                          LinearProgressIndicator(
+                            value: pending != null ? null : progress,
+                          ),
+                        FilledButton(
+                          onPressed: busy ? null : save,
+                          child: Text(
+                            busy
+                                ? pending != null
+                                      ? 'Подтверждаем…'
+                                      : 'Загрузка · ${(progress * 100).floor()} %'
+                                : pending != null
+                                ? 'Повторить подтверждение'
+                                : 'Сохранить',
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DropBorder extends CustomPainter {
+  const _DropBorder(this.color);
+  final Color color;
+  @override
+  void paint(Canvas canvas, Size size) {
+    final path = Path()
+      ..addRRect(
+        RRect.fromRectAndRadius(
+          (Offset.zero & size).deflate(.5),
+          const Radius.circular(12),
+        ),
+      );
+    final paint = Paint()
+      ..style = PaintingStyle.stroke
+      ..color = color
+      ..strokeWidth = 1;
+    for (final m in path.computeMetrics()) {
+      for (double start = 0; start < m.length; start += 5) {
+        canvas.drawPath(m.extractPath(start, start + 3), paint);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_DropBorder oldDelegate) => oldDelegate.color != color;
+}

@@ -1,20 +1,24 @@
 name: media_knowledge
 description: Media Knowledge client infrastructure and application updates.
 publish_to: none
-version: 0.1.5+6
+version: 0.1.6+7
 environment:
   sdk: ^3.12.2
 dependencies:
   file_selector: ^1.1.0
   flutter:
     sdk: flutter
+  flutter_slidable: ^4.0.3
   http: ^1.6.0
+  lucide_icons_flutter: ^4.0.5
   package_info_plus: ^10.2.2
+  path_provider: ^2.1.6
   pub_semver: ^2.2.1
   shared_preferences: ^2.5.6
   url_launcher: ^6.3.3
   video_player: 2.11.1
 dev_dependencies:
+  file_selector_platform_interface: ^2.7.0
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0

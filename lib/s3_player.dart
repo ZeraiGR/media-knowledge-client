@@ -5,6 +5,9 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:video_player/video_player.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'design.dart';
+import 'record_notes.dart';
 
 Uri? storageUri(String input, {String? videoId}) {
   final uri = Uri.tryParse(input.trim());
@@ -59,10 +62,13 @@ class S3Player extends StatefulWidget {
     super.key,
     this.requestLink,
     this.videoId,
+    this.onChats,
+    this.onSettings,
     this.title = 'Тестовая запись',
   });
   final Future<String> Function()? requestLink;
   final String? videoId;
+  final VoidCallback? onChats, onSettings;
   final String title;
 
   @override
@@ -277,6 +283,13 @@ class _S3PlayerState extends State<S3Player> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final player = _player;
+    if (widget.videoId != null &&
+        player != null &&
+        _error == null &&
+        !_loading &&
+        MediaQuery.orientationOf(context) == Orientation.portrait) {
+      return _record(player);
+    }
     return Scaffold(
       appBar: AppBar(title: Text(widget.title)),
       body: Center(
@@ -345,6 +358,211 @@ class _S3PlayerState extends State<S3Player> with WidgetsBindingObserver {
     ),
   );
 
+  Widget _record(VideoPlayerController player) {
+    void leave(VoidCallback? action) {
+      Navigator.pop(context);
+      action?.call();
+    }
+
+    return Scaffold(
+      appBar: AppBar(
+        automaticallyImplyLeading: false,
+        toolbarHeight: 60,
+        titleSpacing: 20,
+        title: Text(
+          widget.title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontSize: 13),
+        ),
+        actions: [
+          IconButton(
+            tooltip: 'Закрыть',
+            onPressed: () => Navigator.pop(context),
+            icon: const Icon(LucideIcons.x, size: 20),
+          ),
+          const SizedBox(width: 16),
+        ],
+      ),
+      bottomNavigationBar: ChatNav(
+        onChats: () => leave(widget.onChats),
+        onSettings: () => leave(widget.onSettings),
+      ),
+      body: SafeArea(
+        child: Column(
+          children: [
+            Flexible(
+              flex: 5,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(26),
+                child: AspectRatio(
+                  aspectRatio: 16 / 9,
+                  child: ColoredBox(
+                    color: Colors.black,
+                    child: ValueListenableBuilder(
+                      valueListenable: player,
+                      child: VideoPlayer(player),
+                      builder: (_, value, video) {
+                        final pos =
+                            _drag ?? value.position.inMilliseconds.toDouble();
+                        final end = value.duration.inMilliseconds.toDouble();
+                        return Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            GestureDetector(
+                              onTap: _toggle,
+                              child: Center(
+                                child: AspectRatio(
+                                  aspectRatio: value.aspectRatio,
+                                  child: video,
+                                ),
+                              ),
+                            ),
+                            if (_seeking || (_wantsPlay && value.isBuffering))
+                              const Center(
+                                child: CircularProgressIndicator(
+                                  color: Colors.white,
+                                ),
+                              )
+                            else if (!_wantsPlay)
+                              Center(
+                                child: IconButton.filled(
+                                  onPressed: _toggle,
+                                  style: IconButton.styleFrom(
+                                    backgroundColor: Colors.white,
+                                    foregroundColor: Colors.black,
+                                  ),
+                                  icon: const Icon(
+                                    Icons.play_arrow_rounded,
+                                    size: 36,
+                                  ),
+                                ),
+                              ),
+                            Positioned(
+                              left: 8,
+                              bottom: 8,
+                              right: 8,
+                              child: Material(
+                                color: Colors.black45,
+                                borderRadius: BorderRadius.circular(12),
+                                child: IconTheme(
+                                  data: const IconThemeData(
+                                    color: Colors.white,
+                                    size: 16,
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      IconButton(
+                                        color: Colors.white,
+                                        tooltip: _wantsPlay
+                                            ? 'Пауза'
+                                            : 'Воспроизвести',
+                                        onPressed: _toggle,
+                                        icon: Icon(
+                                          _wantsPlay
+                                              ? Icons.pause
+                                              : Icons.play_arrow,
+                                        ),
+                                      ),
+                                      IconButton(
+                                        color: Colors.white,
+                                        tooltip: value.volume == 0
+                                            ? 'Включить звук'
+                                            : 'Выключить звук',
+                                        onPressed: () => player.setVolume(
+                                          value.volume == 0 ? 1 : 0,
+                                        ),
+                                        icon: Icon(
+                                          value.volume == 0
+                                              ? LucideIcons.volumeX
+                                              : LucideIcons.volume2,
+                                        ),
+                                      ),
+                                      Text(
+                                        _time(
+                                          Duration(milliseconds: pos.round()),
+                                        ),
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          color: Colors.white,
+                                        ),
+                                      ),
+                                      Expanded(
+                                        child: Slider(
+                                          activeColor: Colors.white,
+                                          inactiveColor: Colors.white38,
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 10,
+                                          ),
+                                          value: pos.clamp(0, end),
+                                          max: end,
+                                          onChanged: _seeking
+                                              ? null
+                                              : (ms) =>
+                                                    setState(() => _drag = ms),
+                                          onChangeEnd: _seek,
+                                        ),
+                                      ),
+                                      Text(
+                                        _time(value.duration),
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          color: Colors.white,
+                                        ),
+                                      ),
+                                      PopupMenuButton<double>(
+                                        tooltip: 'Скорость',
+                                        icon: const Icon(
+                                          LucideIcons.settings,
+                                          color: Colors.white,
+                                          size: 18,
+                                        ),
+                                        onSelected: player.setPlaybackSpeed,
+                                        itemBuilder: (_) => [
+                                          for (final speed in [
+                                            0.5,
+                                            1.0,
+                                            1.25,
+                                            1.5,
+                                            2.0,
+                                          ])
+                                            PopupMenuItem(
+                                              value: speed,
+                                              child: Text('$speed×'),
+                                            ),
+                                        ],
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        );
+                      },
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            if (_saveFailed)
+              const Text('Не удалось сохранить позицию просмотра.'),
+            Expanded(
+              flex: 6,
+              child: RecordNotes(
+                id: widget.videoId!,
+                title: widget.title,
+                prefs: _prefs!,
+                position: () => player.value.position,
+                seek: _seek,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _video(VideoPlayerController player) => Column(
     children: [
       Expanded(
@@ -398,7 +616,9 @@ class _S3PlayerState extends State<S3Player> with WidgetsBindingObserver {
         },
       ),
       if (_saveFailed)
-        const Text('Не удалось сохранить позицию просмотра на этом Mac.'),
+        const Text(
+          'Не удалось сохранить позицию просмотра на этом устройстве.',
+        ),
     ],
   );
 }

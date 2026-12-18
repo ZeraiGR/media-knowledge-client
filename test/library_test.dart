@@ -9,6 +9,7 @@ import 'package:http/testing.dart';
 import 'package:media_knowledge/library.dart';
 import 'package:media_knowledge/library_api.dart';
 import 'package:media_knowledge/s3_player.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   final origin = Uri.https('example.org');
@@ -105,16 +106,26 @@ void main() {
           listed = true;
           return http.Response('', 403);
         }
+        if (request.url.path.endsWith('/chats')) {
+          return json([
+            {'id': 'library', 'title': 'Медиатека', 'folder': 'Обучение'},
+          ]);
+        }
         return json([
           {'id': id, 'title': 'Лекция', 'bytes': 2000000},
         ]);
       });
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
       await tester.pumpWidget(
         MaterialApp(
           home: VideoLibrary(
             origin: origin,
             client: client,
-            onSettings: () {},
+            prefs: prefs,
+            onAbout: () {},
+            onConnect: () {},
+            toggleTheme: () {},
             updateAvailable: false,
           ),
         ),
@@ -122,6 +133,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.textContaining('аккаунт владельца'), findsOneWidget);
       await tester.tap(find.byTooltip('Обновить список'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Медиатека'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Лекция'));
       await tester.pumpAndSettle();

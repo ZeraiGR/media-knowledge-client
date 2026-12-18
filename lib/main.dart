@@ -9,42 +9,35 @@ import 'updates.dart';
 import 'library.dart';
 import 's3_player.dart';
 
-void main() => runApp(const MediaKnowledgeApp());
+import 'design.dart';
+import 'settings.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
-class MediaKnowledgeApp extends StatelessWidget {
-  const MediaKnowledgeApp({super.key});
-  @override
-  Widget build(BuildContext context) => MaterialApp(
-    title: 'Media Knowledge',
-    theme: ThemeData(
-      colorSchemeSeed: Colors.indigo,
-      brightness: Brightness.dark,
-    ),
-    home: Platform.isMacOS && Platform.environment['MK_S3_PROBE'] == '1'
-        ? const S3Player(requestLink: requestProbeLink)
-        : const InfrastructureScreen(),
-  );
+void main() {
+  LucideIcons.forceCompileTimeTreeShaking();
+  runApp(const MediaKnowledgeApp());
 }
 
-class InfrastructureScreen extends StatefulWidget {
-  const InfrastructureScreen({super.key, this.client});
+class MediaKnowledgeApp extends StatefulWidget {
+  const MediaKnowledgeApp({super.key, this.client});
   final http.Client? client;
   @override
-  State<InfrastructureScreen> createState() => _InfrastructureScreenState();
+  State<MediaKnowledgeApp> createState() => _MediaKnowledgeAppState();
 }
 
-class _InfrastructureScreenState extends State<InfrastructureScreen>
+class _MediaKnowledgeAppState extends State<MediaKnowledgeApp>
     with WidgetsBindingObserver {
   late final _client = widget.client ?? http.Client();
-  final _server = TextEditingController();
-  String _serverStatus = 'Укажите HTTPS-адрес сервера из личных настроек.';
+  final _updates = ValueNotifier(0);
+  SharedPreferences? _prefs;
+  bool? _dark;
   Timer? _timer;
   AppUpdate? _update;
   String _status = 'Проверяем обновления…';
+  bool _checkedManually = false;
   PackageInfo? _packageInfo;
   bool _checking = false;
   Uri? _origin;
-  bool _settings = false;
 
   @override
   void initState() {
@@ -63,58 +56,20 @@ class _InfrastructureScreenState extends State<InfrastructureScreen>
   Future<void> _loadServer() async {
     final prefs = await SharedPreferences.getInstance();
     if (!mounted) return;
-    _server.text = prefs.getString('serverUrl') ?? '';
-    if (_server.text.isNotEmpty) await _connect();
+    setState(() {
+      _prefs = prefs;
+      _origin = serverOrigin(prefs.getString('serverUrl') ?? '');
+      _dark = prefs.getBool('dark');
+    });
   }
 
-  Future<void> _connect() async {
-    final uri = Uri.tryParse(_server.text.trim());
-    if (uri == null ||
-        uri.scheme != 'https' ||
-        uri.host.isEmpty ||
-        uri.userInfo.isNotEmpty ||
-        uri.hasQuery ||
-        uri.hasFragment ||
-        (uri.path.isNotEmpty && uri.path != '/')) {
-      setState(
-        () =>
-            _serverStatus = 'Нужен HTTPS-адрес без пути, пароля и параметров.',
-      );
-      return;
-    }
-    setState(() => _serverStatus = 'Подключаемся…');
-    try {
-      final response = await _client
-          .get(uri.resolve('/api/readyz'))
-          .timeout(const Duration(seconds: 10));
-      if (response.statusCode != 200) {
-        throw const FormatException('Server not ready');
-      }
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString('serverUrl', uri.origin);
-      if (mounted) {
-        setState(() {
-          _origin = uri;
-          _settings = false;
-          _serverStatus = 'Сервер доступен. Адрес сохранён на этом устройстве.';
-        });
-      }
-    } catch (_) {
-      if (mounted) {
-        setState(
-          () => _serverStatus =
-              'Сервер недоступен. Проверьте адрес и подключение Tailscale.',
-        );
-      }
-    }
-  }
-
-  Future<void> _check({bool manual = false}) async {
+  Future<void> _check() async {
     if (_checking) return;
     setState(() {
       _checking = true;
       _status = 'Проверяем обновления…';
     });
+    _updates.value++;
     try {
       final info = await PackageInfo.fromPlatform();
       if (!mounted) return;
@@ -138,7 +93,7 @@ class _InfrastructureScreenState extends State<InfrastructureScreen>
         setState(() {
           _update = update;
           _status = update == null
-              ? 'Новых версий пока нет.'
+              ? (_checkedManually ? 'Новых версий пока нет.' : '')
               : 'Доступна версия ${update.version}';
         });
       }
@@ -151,11 +106,7 @@ class _InfrastructureScreenState extends State<InfrastructureScreen>
     } finally {
       if (mounted) {
         setState(() => _checking = false);
-        if (manual) {
-          final messenger = ScaffoldMessenger.of(context);
-          messenger.hideCurrentSnackBar();
-          messenger.showSnackBar(SnackBar(content: Text(_status)));
-        }
+        _updates.value++;
       }
     }
   }
@@ -168,7 +119,8 @@ class _InfrastructureScreenState extends State<InfrastructureScreen>
       mode: LaunchMode.externalApplication,
     );
     if (!opened && mounted) {
-      setState(() => _status = 'Не удалось открыть загрузку установщика.');
+      _status = 'Не удалось открыть загрузку установщика.';
+      _updates.value++;
     }
   }
 
@@ -176,105 +128,125 @@ class _InfrastructureScreenState extends State<InfrastructureScreen>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _timer?.cancel();
-    _server.dispose();
+    _updates.dispose();
     _client.close();
     super.dispose();
   }
 
-  @override
-  Widget build(BuildContext context) {
-    if (_origin != null && !_settings) {
-      return VideoLibrary(
-        origin: _origin!,
-        client: _client,
-        onSettings: () => setState(() => _settings = true),
-        updateAvailable: _update != null,
-      );
-    }
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Media Knowledge'),
-        leading: _origin == null
-            ? null
-            : BackButton(onPressed: () => setState(() => _settings = false)),
+  void _about(BuildContext context) {
+    panel<void>(
+      context,
+      'О приложении',
+      ValueListenableBuilder(
+        valueListenable: _updates,
+        builder: (_, _, _) => AboutContent(
+          info: _packageInfo,
+          status: _status,
+          checking: _checking,
+          onCheck: () {
+            _checkedManually = true;
+            _check();
+          },
+          onDownload: _update == null ? null : _download,
+        ),
       ),
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 600),
-          child: SingleChildScrollView(
-            child: Padding(
-              padding: const EdgeInsets.all(24),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
+    );
+  }
+
+  Future<void> _connect(BuildContext context) async {
+    final next = await panel<Uri>(
+      context,
+      'Подключение',
+      ConnectionForm(_client, _origin),
+    );
+    if (next == null || !mounted) return;
+    if (!await _prefs!.setString('serverUrl', next.origin)) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Не удалось сохранить адрес.')),
+        );
+      }
+      return;
+    }
+    if (mounted) setState(() => _origin = next);
+  }
+
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+    title: 'Media Knowledge',
+    debugShowCheckedModeBanner: false,
+    theme: mediaTheme(Brightness.light),
+    darkTheme: mediaTheme(Brightness.dark),
+    themeMode: _dark == null
+        ? ThemeMode.system
+        : _dark!
+        ? ThemeMode.dark
+        : ThemeMode.light,
+    home: Platform.isMacOS && Platform.environment['MK_S3_PROBE'] == '1'
+        ? const S3Player(requestLink: requestProbeLink)
+        : Builder(builder: _home),
+  );
+  Widget _home(BuildContext context) {
+    final prefs = _prefs;
+    if (prefs == null) return const Scaffold();
+    final origin = _origin;
+    if (origin == null) {
+      return Scaffold(
+        body: SafeArea(
+          child: Align(
+            alignment: Alignment.topCenter,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 480),
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(18, 22, 18, 24),
                 children: [
-                  Text(
-                    _origin == null ? 'Подключить медиатеку' : 'Настройки',
-                    style: Theme.of(context).textTheme.headlineMedium,
-                  ),
-                  const SizedBox(height: 16),
                   const Text(
-                    'Включите Tailscale и укажите адрес сервера, чтобы добавлять и смотреть свои видео.',
+                    'Media Knowledge',
+                    style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700),
                   ),
                   const SizedBox(height: 24),
-                  TextField(
-                    controller: _server,
-                    keyboardType: TextInputType.url,
-                    autocorrect: false,
-                    decoration: const InputDecoration(
-                      labelText: 'Адрес сервера',
-                      hintText: 'https://server.example:10001',
-                    ),
+                  const Text(
+                    'Включите Tailscale, чтобы открыть личную медиатеку.',
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 18),
                   FilledButton(
-                    onPressed: _connect,
-                    child: const Text('Подключиться'),
+                    onPressed: () => _connect(context),
+                    child: const Text('Подключить медиатеку'),
                   ),
-                  Text(_serverStatus),
+                  const SizedBox(height: 18),
+                  Preference(
+                    LucideIcons.info,
+                    'О приложении и обновления',
+                    () => _about(context),
+                  ),
                   if (Platform.isMacOS)
-                    TextButton(
-                      onPressed: () => Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                          builder: (_) => const S3Player(),
-                        ),
+                    Preference(
+                      LucideIcons.play,
+                      'Открыть видео из S3',
+                      () => Navigator.of(context).push(
+                        MaterialPageRoute(builder: (_) => const S3Player()),
                       ),
-                      child: const Text('Открыть видео из S3'),
                     ),
-                  const SizedBox(height: 24),
-                  if (_packageInfo case final info?) ...[
-                    Text(
-                      'Версия ${info.version} · сборка ${info.buildNumber}',
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                    const SizedBox(height: 8),
-                  ],
-                  Text(_status),
-                  const SizedBox(height: 16),
-                  if (_update != null)
-                    FilledButton(
-                      onPressed: _download,
-                      child: const Text('Скачать новую версию'),
-                    ),
-                  TextButton.icon(
-                    onPressed: _checking ? null : () => _check(manual: true),
-                    icon: _checking
-                        ? const SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.refresh),
-                    label: Text(
-                      _checking ? 'Проверяем…' : 'Проверить обновления',
-                    ),
-                  ),
                 ],
               ),
             ),
           ),
         ),
-      ),
+      );
+    }
+    return VideoLibrary(
+      key: ValueKey(origin),
+      origin: origin,
+      client: _client,
+      prefs: prefs,
+      updateAvailable: _update != null,
+      onAbout: () => _about(context),
+      onConnect: () => _connect(context),
+      toggleTheme: () {
+        final dark = Theme.of(context).brightness != Brightness.dark;
+        setState(() => _dark = dark);
+        prefs.setBool('dark', dark);
+      },
     );
   }
 }

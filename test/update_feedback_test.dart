@@ -31,15 +31,15 @@ void main() {
               ? Future.value(http.Response('{}', 404))
               : pending.future;
         });
-        await tester.pumpWidget(
-          MaterialApp(home: InfrastructureScreen(client: client)),
-        );
+        await tester.pumpWidget(MediaKnowledgeApp(client: client));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('О приложении и обновления'));
         await tester.pumpAndSettle();
         expect(find.text('Версия 0.1.1 · сборка 2'), findsOneWidget);
-        expect(find.text('Новых версий пока нет.'), findsOneWidget);
+        expect(find.text('Стабильный канал'), findsOneWidget);
         expect(find.byType(SnackBar), findsNothing);
 
-        await tester.tap(find.text('Проверить обновления'));
+        await tester.tap(find.text('Проверить'));
         await tester.pump();
         expect(find.text('Версия 0.1.1 · сборка 2'), findsOneWidget);
         expect(find.text('Проверяем обновления…'), findsOneWidget);
@@ -55,20 +55,12 @@ void main() {
         final result = code == 404
             ? 'Новых версий пока нет.'
             : 'Не удалось проверить обновления. Попробуйте позже.';
-        expect(
-          find.descendant(
-            of: find.byType(SnackBar),
-            matching: find.text(result),
-          ),
-          findsOneWidget,
-        );
+        expect(find.text(result), findsOneWidget);
         expect(find.text('Версия 0.1.1 · сборка 2'), findsOneWidget);
         expect(find.byType(CircularProgressIndicator), findsNothing);
         expect(
           tester
-              .widget<TextButton>(
-                find.widgetWithText(TextButton, 'Проверить обновления'),
-              )
+              .widget<TextButton>(find.widgetWithText(TextButton, 'Проверить'))
               .onPressed,
           isNotNull,
         );

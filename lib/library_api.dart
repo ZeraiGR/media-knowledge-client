@@ -11,11 +11,25 @@ class LibraryError implements Exception {
   final String message;
 }
 
+class Chat {
+  const Chat(this.id, this.title, this.folder);
+  factory Chat.fromJson(Map<String, dynamic> row) =>
+      Chat(row['id'], row['title'], row['folder']);
+  final String id, title, folder;
+}
+
 class VideoEntry {
-  const VideoEntry(this.id, this.title, this.bytes);
+  const VideoEntry(
+    this.id,
+    this.title,
+    this.bytes, {
+    this.chatId = 'library',
+    this.description = '',
+  });
   final String id;
   final String title;
   final int bytes;
+  final String chatId, description;
 }
 
 class _VideoUpload extends http.BaseRequest {
@@ -58,11 +72,14 @@ class LibraryApi {
     String path, [
     Map<String, Object>? data,
   ]) async {
-    final req = http.Request(verb, origin.resolve('/api/v1/videos$path'))
+    final req = http.Request(verb, origin.resolve('/api/v1/$path'))
       ..followRedirects = false
       ..headers['X-Media-Knowledge'] = '1';
     if (data != null) {
       req.bodyBytes = utf8.encode(jsonEncode(data));
+      if (req.bodyBytes.length > 2048) {
+        throw const LibraryError('Сократите название или описание.');
+      }
       req.headers['Content-Type'] = 'application/json';
     }
     final res = await client.send(req).timeout(const Duration(seconds: 20));
@@ -83,28 +100,53 @@ class LibraryApi {
     return jsonDecode(utf8.decode(body));
   }
 
+  Future<List<Chat>> chats() async {
+    final rows = await _request('GET', 'chats') as List;
+    return [for (final row in rows) Chat.fromJson(row)];
+  }
+
+  Future<Chat> saveChat(String title, String folder, {String? id}) async =>
+      Chat.fromJson(
+        await _request('POST', id == null ? 'chats' : 'chats/$id', {
+          'title': title,
+          'folder': folder,
+        }),
+      );
+
+  Future<void> removeChat(String id) async {
+    await _request('POST', 'chats/$id/remove');
+  }
+
   Future<List<VideoEntry>> list() async {
-    final rows = await _request('GET', '') as List;
+    final rows = await _request('GET', 'videos') as List;
     return [
       for (final row in rows)
         VideoEntry(
           row['id'] as String,
           row['title'] as String,
           row['bytes'] as int,
+          chatId: row['chatId'] ?? 'library',
+          description: row['description'] ?? '',
         ),
     ];
   }
 
   Future<String> playback(String id) async {
-    final data = await _request('GET', '/$id/play');
+    final data = await _request('GET', 'videos/$id/play');
     return data['url'] as String;
   }
 
   Future<void> complete(String id) async {
-    await _request('POST', '/$id/complete');
+    await _request('POST', 'videos/$id/complete');
   }
 
-  Future<VideoEntry> upload(XFile file, void Function(double) progress) async {
+  Future<VideoEntry> upload(
+    XFile file,
+    void Function(double) progress, {
+    String? chatId,
+    String? nameOverride,
+    String description = '',
+  }) async {
     final size = await file.length();
     if (size < 1 ||
         size > 1 << 30 ||
@@ -114,10 +156,15 @@ class LibraryApi {
       );
     }
     final name = file.name.substring(0, file.name.length - 4).trim();
-    final title = name.isEmpty
-        ? 'Видео'
-        : String.fromCharCodes(name.runes.take(180));
-    final data = await _request('POST', '', {'title': title, 'bytes': size});
+    final title =
+        nameOverride ??
+        (name.isEmpty ? 'Видео' : String.fromCharCodes(name.runes.take(180)));
+    final data = await _request('POST', 'videos', {
+      'title': title,
+      'bytes': size,
+      'chatId': ?chatId,
+      if (description.isNotEmpty) 'description': description,
+    });
     final id = data['id'] as String;
     final uri = storageUri(data['url'] as String, videoId: id);
     if (uri == null) {
@@ -132,6 +179,12 @@ class LibraryApi {
         'Хранилище не приняло файл. Попробуйте загрузить его ещё раз.',
       );
     }
-    return VideoEntry(id, title, size);
+    return VideoEntry(
+      id,
+      title,
+      size,
+      chatId: chatId ?? 'library',
+      description: description,
+    );
   }
 }
