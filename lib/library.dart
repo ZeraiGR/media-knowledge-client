@@ -9,6 +9,7 @@ import 'design.dart';
 import 'library_api.dart';
 import 'record_form.dart';
 import 's3_player.dart';
+import 'video_previews.dart';
 
 class VideoLibrary extends StatefulWidget {
   const VideoLibrary({
@@ -34,16 +35,17 @@ class _VideoLibraryState extends State<VideoLibrary> {
   late final api = LibraryApi(widget.origin, widget.client);
   SharedPreferences get prefs => widget.prefs;
   late final folders = <String>{
+    ...?prefs.getStringList('folders'),
     'Обучение',
     'Работа',
     'Личное',
-    ...?prefs.getStringList('folders'),
   };
   late final pins = prefs.getStringList('chatPins') ?? [];
   late final order = prefs.getStringList('chatOrder') ?? [];
   List<Chat> chats = [];
   List<VideoEntry> videos = [];
-  String folder = 'Обучение';
+  late String folder;
+  bool managingFolders = false;
   bool settings = false, loading = true;
   Chat? selected;
   String? error;
@@ -51,6 +53,7 @@ class _VideoLibraryState extends State<VideoLibrary> {
   @override
   void initState() {
     super.initState();
+    folder = folders.first;
     load();
   }
 
@@ -94,6 +97,7 @@ class _VideoLibraryState extends State<VideoLibrary> {
     search.clear();
     selected = chat;
     settings = preferences;
+    managingFolders = false;
   });
   Future<void> edit([Chat? old]) async {
     if (loading) return;
@@ -157,26 +161,80 @@ class _VideoLibraryState extends State<VideoLibrary> {
     navigate();
   }
 
-  void manageFolders() {
-    panel<void>(
-      context,
-      'Папки',
-      Builder(
-        builder: (ctx) => Column(
-          children: [
-            for (final f in folders)
-              Preference(LucideIcons.folder, f, () {
-                Navigator.pop(ctx);
-                folder = f;
-                navigate();
-              }),
-            Preference(LucideIcons.plus, 'Создать папку', () {
-              Navigator.pop(ctx);
-              createFolder();
-            }, arrow: false),
+  Future<void> reorderFolders(int from, int to) async {
+    if (from == to) return;
+    final names = folders.toList();
+    names.insert(to, names.removeAt(from));
+    setState(() {
+      folders
+        ..clear()
+        ..addAll(names);
+    });
+    try {
+      if (await prefs.setStringList('folders', names)) return;
+    } catch (_) {
+      // The order still applies for this session.
+    }
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Не удалось сохранить порядок папок на устройстве.'),
+        ),
+      );
+    }
+  }
+
+  Widget folderSettings() {
+    final names = folders.toList();
+    return Column(
+      children: [
+        AppBar(
+          primary: false,
+          leading: BackButton(
+            onPressed: () => setState(() => managingFolders = false),
+          ),
+          title: const Text('Папки'),
+          actions: [
+            IconButton(
+              tooltip: 'Создать папку',
+              onPressed: createFolder,
+              icon: const Icon(LucideIcons.plus),
+            ),
           ],
         ),
-      ),
+        Expanded(
+          child: ReorderableListView.builder(
+            buildDefaultDragHandles: false,
+            itemCount: names.length,
+            onReorderItem: reorderFolders,
+            itemBuilder: (context, index) {
+              final name = names[index];
+              return ListTile(
+                key: ValueKey(name),
+                contentPadding: const EdgeInsets.only(left: 4, right: 20),
+                horizontalTitleGap: 4,
+                leading: ReorderableDragStartListener(
+                  index: index,
+                  child: SizedBox.square(
+                    dimension: 48,
+                    child: Icon(
+                      LucideIcons.gripVertical,
+                      size: 19,
+                      semanticLabel: 'Переместить: $name',
+                    ),
+                  ),
+                ),
+                title: Text(name, style: const TextStyle(fontSize: 14)),
+                trailing: const Icon(LucideIcons.chevronRight, size: 16),
+                onTap: () {
+                  folder = name;
+                  navigate();
+                },
+              );
+            },
+          ),
+        ),
+      ],
     );
   }
 
@@ -270,7 +328,12 @@ class _VideoLibraryState extends State<VideoLibrary> {
     return PopScope(
       canPop: !settings && chat == null,
       onPopInvokedWithResult: (popped, _) {
-        if (!popped) navigate(chat: settings ? selected : null);
+        if (popped) return;
+        if (managingFolders) {
+          setState(() => managingFolders = false);
+        } else {
+          navigate(chat: settings ? selected : null);
+        }
       },
       child: Scaffold(
         body: SafeArea(
@@ -362,6 +425,7 @@ class _VideoLibraryState extends State<VideoLibrary> {
   }
 
   Widget preferences() {
+    if (managingFolders) return folderSettings();
     final dark = Theme.of(context).brightness == Brightness.dark;
     return ListView(
       padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 22),
@@ -384,7 +448,11 @@ class _VideoLibraryState extends State<VideoLibrary> {
           );
           if (name != null) await prefs.setString('profile', name);
         }),
-        Preference(LucideIcons.folder, 'Папки', manageFolders),
+        Preference(
+          LucideIcons.folder,
+          'Папки',
+          () => setState(() => managingFolders = true),
+        ),
         Preference(LucideIcons.usersRound, 'Участники и доступ', () {
           panel<void>(
             context,
@@ -784,7 +852,7 @@ class _VideoLibraryState extends State<VideoLibrary> {
                               ),
                             ),
                             const SizedBox(height: 12),
-                            VideoCover(key: ValueKey(e.id), id: e.id),
+                            VideoCover(key: ValueKey(e.id), id: e.id, api: api),
                             const SizedBox(height: 12),
                             Text(
                               e.title,
@@ -821,14 +889,19 @@ class _VideoLibraryState extends State<VideoLibrary> {
 }
 
 class VideoCover extends StatefulWidget {
-  const VideoCover({super.key, required this.id});
+  const VideoCover({super.key, required this.id, required this.api});
+  final LibraryApi api;
   final String id;
   @override
   State<VideoCover> createState() => _VideoCoverState();
 }
 
 class _VideoCoverState extends State<VideoCover> {
-  late final file = coverFile(widget.id);
+  late final file = videoPreview(widget.id, VideoPreview.cover, () async {
+    if (!mounted) return null;
+    final link = await widget.api.playback(widget.id);
+    return storageUri(link, videoId: widget.id)?.toString();
+  });
   @override
   Widget build(BuildContext context) => ClipRRect(
     borderRadius: BorderRadius.circular(8),

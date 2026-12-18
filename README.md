@@ -26,9 +26,11 @@ same video again. The progress bar shows bytes passed to the HTTP client.
 Confirmation is a separate step.
 
 On Android tap “На весь экран” in the upper right to expand the player.
-Rotate the phone for landscape playback. Tap the video to show the controls
-and use Back to leave full screen. Picture-in-picture requires device support
-and permission. The cast button opens Android's screen casting settings.
+Rotate the phone for landscape playback. Tap outside the controls to hide
+or show them, even when paused. During playback they also hide after three
+seconds of inactivity. Use Back to leave full screen. Picture-in-picture
+requires device support and permission. The cast button opens Android's
+screen casting settings.
 Screen sharing can expose everything visible on the phone.
 
 Open “Фрагменты” and tap “+”. Move each handle independently or drag the
@@ -36,15 +38,17 @@ selection or “Сдвинуть” to keep its length. Enter precise times as M
 H:MM:SS with optional fractional seconds. “Просмотр” plays the selected
 interval. Name it and save, or close and choose whether to discard the draft.
 Tap a saved interval to play it. The pencil edits the same entry.
-On Android the editor caches a strip of up to eight scaled thumbnails
-locally. It can request frames from the signed video source if missing.
-The time controls remain available if frame extraction fails.
+On Android 8.1+ the client caches a cover and an eight-frame strip locally.
+Older uploads and cache misses use a fresh signed URL to read byte ranges
+directly from S3, up to 48 requests of 256 KiB per image. The time controls
+remain available if the device cannot decode frames or the network fails.
 
 Swipe a chat left to edit or remove it. Removing a chat moves its videos to
 the default chat. Long press to pin it, reorder it or change its photo.
-Chat names, folder assignments and videos live on the server. Empty folders,
-chat order, pins, profile name, photos, theme, annotations and playback progress
-are device-local. Android generates a cached preview when adding a video.
+Drag the left grip in “Настройки → Папки” to reorder tabs. The first tab
+opens on restart. Chat names, folder assignments and videos live on the server.
+Empty folders, tab order, chat order, pins, profile name, photos, theme,
+annotations and playback progress are device-local.
 The current release is owner-only. Text posts and public sharing are unavailable.
 
 The player resumes at the saved position and waits for Play. Progress belongs

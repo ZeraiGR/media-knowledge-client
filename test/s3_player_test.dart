@@ -7,6 +7,7 @@ import 'package:media_knowledge/s3_player.dart';
 import 'package:media_knowledge/fragment_editor.dart';
 import 'package:media_knowledge/design.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:video_player/video_player.dart';
 import 'package:video_player_platform_interface/video_player_platform_interface.dart';
 
 class _TestPlayer extends VideoPlayerPlatform {
@@ -158,6 +159,69 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     },
   );
+
+  testWidgets('tapping empty video toggles controls without changing playback', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final id = 'a' * 32;
+    final url =
+        'https://storage.yandexcloud.net/example/videos/$id.mp4?X-Amz-Signature=${'b' * 64}';
+    await tester.pumpWidget(
+      MaterialApp(
+        home: S3Player(videoId: id, requestLink: () async => url),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final slider = find.byType(Slider);
+    final blank =
+        tester.getTopLeft(find.byType(VideoPlayer)) + const Offset(50, 60);
+    await tester.tapAt(blank);
+    await tester.pump();
+    expect(slider, findsNothing);
+    await tester.tapAt(blank);
+    await tester.pump();
+    await tester.tap(find.byTooltip('На весь экран'));
+    await tester.pumpAndSettle();
+    tester.view.physicalSize = const Size(844, 390);
+    await tester.pumpAndSettle();
+    const point = Offset(160, 150);
+    await tester.tapAt(point);
+    await tester.pump();
+    expect(find.byTooltip('Свернуть'), findsNothing);
+    expect(slider, findsNothing);
+    expect(player.playing, isTrue);
+    await tester.tapAt(point);
+    await tester.pump();
+    expect(find.byTooltip('Свернуть'), findsOneWidget);
+    await tester.tap(find.byTooltip('Вперёд на 10 секунд'));
+    await tester.pumpAndSettle();
+    expect(player.position.inSeconds, 10);
+    expect(slider, findsOneWidget);
+    await tester.drag(slider, const Offset(80, 0));
+    await tester.pumpAndSettle();
+    final afterSeek = player.position;
+    expect(afterSeek.inSeconds, greaterThan(10));
+    expect(slider, findsOneWidget);
+    await tester.pump(const Duration(seconds: 3));
+    expect(slider, findsNothing);
+    await tester.tapAt(point);
+    await tester.pump();
+    await tester.tap(find.byTooltip('Пауза'));
+    await tester.pumpAndSettle();
+    expect(player.playing, isFalse);
+    await tester.tapAt(point);
+    await tester.pump();
+    expect(slider, findsNothing);
+    await tester.tapAt(point);
+    await tester.pump(const Duration(seconds: 4));
+    expect(slider, findsOneWidget);
+    expect(player.playing, isFalse);
+    expect(player.position, afterSeek);
+    await tester.pumpWidget(const SizedBox());
+  });
 
   test('clip times include fractional seconds and hours', () {
     for (final ms in [0, 1, 123, 7400, 59999, 3600000, 6800800]) {

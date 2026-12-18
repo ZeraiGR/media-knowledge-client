@@ -156,9 +156,13 @@ class _ChatFormState extends State<ChatForm> {
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
                   color: dark
-                      ? const Color(0xff392f24)
+                      ? const Color(0xff48484f)
                       : const Color(0xfffff4df),
-                  border: Border.all(color: const Color(0x60886324)),
+                  border: Border.all(
+                    color: dark
+                        ? const Color(0xff66666f)
+                        : const Color(0x60886324),
+                  ),
                   image: photo == null
                       ? null
                       : DecorationImage(
@@ -168,6 +172,7 @@ class _ChatFormState extends State<ChatForm> {
                 ),
                 child: IconButton(
                   tooltip: 'Выбрать изображение',
+                  color: dark ? const Color(0xfff2f2f5) : null,
                   onPressed: busy ? null : pick,
                   icon: const Icon(LucideIcons.camera, size: 17),
                 ),

@@ -194,18 +194,22 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private fun MediaMetadataRetriever.openSource(path: String) {
+        if (path.startsWith("https://storage.yandexcloud.net/")) {
+            setDataSource(VideoRanges(java.net.URL(path)))
+        } else {
+            if (!File(path).isFile) throw IOException("Missing local video")
+            setDataSource(path)
+        }
+    }
+
     // Sample one small frame at a time on the background method channel.
     private fun filmstrip(path: String): ByteArray? {
         if (Build.VERSION.SDK_INT < 27) return null
         val video = MediaMetadataRetriever()
         val strip = Bitmap.createBitmap(800, 100, Bitmap.Config.RGB_565)
         try {
-            if (path.startsWith("https://storage.yandexcloud.net/")) {
-                video.setDataSource(path, emptyMap())
-            } else {
-                if (!File(path).isFile) return null
-                video.setDataSource(path)
-            }
+            video.openSource(path)
             val duration = video.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
                 ?.toLongOrNull() ?: return null
             val canvas = Canvas(strip)
@@ -231,12 +235,12 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun preview(path: String): ByteArray? {
-        if (Build.VERSION.SDK_INT < 27 || !File(path).isFile) return null
+        if (Build.VERSION.SDK_INT < 27) return null
         val video = MediaMetadataRetriever()
         try {
-            video.setDataSource(path)
+            video.openSource(path)
             val frame = video.getScaledFrameAtTime(
-                -1, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 720, 720
+                1_000_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 720, 720
             ) ?: return null
             val out = ByteArrayOutputStream()
             frame.compress(Bitmap.CompressFormat.JPEG, 82, out)

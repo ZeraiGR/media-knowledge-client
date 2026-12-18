@@ -151,6 +151,82 @@ void main() {
     },
   );
 
+  testWidgets('folder drag updates tabs and restores order on restart', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({
+      'folders': <String>['Обучение', 'Работа', 'Личное', 'Бачата'],
+    });
+    final prefs = await SharedPreferences.getInstance();
+    final client = MockClient(
+      (r) async => json([
+        if (r.url.path.endsWith('/chats'))
+          {'id': 'library', 'title': 'Уроки', 'folder': 'Бачата'},
+      ]),
+    );
+    Future<void> start() async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: VideoLibrary(
+            origin: origin,
+            client: client,
+            prefs: prefs,
+            onAbout: () {},
+            onConnect: () {},
+            toggleTheme: () {},
+            updateAvailable: false,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> tap(String name) async {
+      await tester.tap(find.text(name));
+      await tester.pumpAndSettle();
+    }
+
+    await start();
+    await tap('Бачата');
+    await tap('Настройки');
+    await tap('Папки');
+    final grips = find.byType(ReorderableDragStartListener);
+    expect(grips, findsNWidgets(4));
+    Future<void> move(Finder from, Finder to) async {
+      final delta = tester.getCenter(to) - tester.getCenter(from);
+      await tester.timedDrag(from, delta, const Duration(milliseconds: 600));
+      await tester.pumpAndSettle();
+    }
+
+    await move(grips.last, grips.first);
+    expect(prefs.getStringList('folders'), [
+      'Бачата',
+      'Обучение',
+      'Работа',
+      'Личное',
+    ]);
+    await move(grips.at(1), grips.last);
+    expect(prefs.getStringList('folders'), [
+      'Бачата',
+      'Работа',
+      'Личное',
+      'Обучение',
+    ]);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('Профиль'), findsOneWidget);
+    await tap('Чаты');
+    expect(find.text('Уроки'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    await prefs.reload();
+    await start();
+    expect(find.text('Уроки'), findsOneWidget);
+    expect(
+      tester.getCenter(find.text('Бачата')).dx,
+      lessThan(tester.getCenter(find.text('Работа')).dx),
+    );
+  });
+
   testWidgets(
     'a saved video opens its own player and access errors can be retried',
     (tester) async {

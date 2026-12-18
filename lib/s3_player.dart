@@ -244,7 +244,10 @@ class _S3PlayerState extends State<S3Player> with WidgetsBindingObserver {
       return;
     }
     if (value.isCompleted) {
-      _wantsPlay = false;
+      if (_wantsPlay) {
+        _wantsPlay = false;
+        _showControls();
+      }
       _stall?.cancel();
     } else if (value.position.inSeconds != _position.inSeconds) {
       _watchProgress();
@@ -322,6 +325,10 @@ class _S3PlayerState extends State<S3Player> with WidgetsBindingObserver {
       return await editFragment(
         context,
         id: widget.videoId!,
+        frameSource: () async {
+          final link = await widget.requestLink?.call() ?? player.dataSource;
+          return storageUri(link, videoId: widget.videoId)?.toString();
+        },
         player: player,
         play: _playClip,
         pause: _pauseClip,
@@ -425,10 +432,24 @@ class _S3PlayerState extends State<S3Player> with WidgetsBindingObserver {
     }
   }
 
+  void _toggleControls() {
+    if (_controlsVisible) {
+      _hideControls?.cancel();
+      setState(() => _controlsVisible = false);
+    } else {
+      _showControls();
+    }
+  }
+
   void _showControls() {
-    _hideControls?.cancel();
     if (!_controlsVisible) setState(() => _controlsVisible = true);
-    if (widget.videoId != null &&
+    _scheduleControlsHide();
+  }
+
+  void _scheduleControlsHide() {
+    _hideControls?.cancel();
+    if (_controlsVisible &&
+        widget.videoId != null &&
         _wantsPlay &&
         !MediaQuery.accessibleNavigationOf(context)) {
       _hideControls = Timer(const Duration(seconds: 3), () {
@@ -519,11 +540,12 @@ class _S3PlayerState extends State<S3Player> with WidgetsBindingObserver {
           child: Stack(
             children: [
               Positioned.fill(child: _surface(player)),
-              Positioned(
-                left: 8,
-                top: 8,
-                child: BackButton(color: Colors.white),
-              ),
+              if (_controlsVisible)
+                Positioned(
+                  left: 8,
+                  top: 8,
+                  child: BackButton(color: Colors.white),
+                ),
             ],
           ),
         ),
@@ -683,7 +705,7 @@ class _S3PlayerState extends State<S3Player> with WidgetsBindingObserver {
       builder: (context, value, video) {
         final pos = _drag ?? value.position.inMilliseconds.toDouble();
         final end = value.duration.inMilliseconds.toDouble();
-        final controls = !_editing && (_controlsVisible || !_wantsPlay);
+        final controls = !_editing && _controlsVisible;
         Widget skip(int seconds) => IconButton.filled(
           tooltip: seconds < 0 ? 'Назад на 10 секунд' : 'Вперёд на 10 секунд',
           onPressed: _seeking
@@ -700,13 +722,14 @@ class _S3PlayerState extends State<S3Player> with WidgetsBindingObserver {
         );
         return Listener(
           onPointerDown: (_) => _hideControls?.cancel(),
-          onPointerUp: (_) => _showControls(),
+          onPointerUp: (_) => _scheduleControlsHide(),
+          onPointerCancel: (_) => _scheduleControlsHide(),
           child: Stack(
             fit: StackFit.expand,
             children: [
               GestureDetector(
                 behavior: HitTestBehavior.opaque,
-                onTap: _showControls,
+                onTap: _editing ? null : _toggleControls,
                 child: Center(
                   child: AspectRatio(
                     aspectRatio: value.aspectRatio,

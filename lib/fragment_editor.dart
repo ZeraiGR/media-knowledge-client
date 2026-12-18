@@ -2,9 +2,9 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:video_player/video_player.dart';
 import 'design.dart';
+import 'video_previews.dart';
 
 String clipTime(int ms) {
   final seconds = ms ~/ 1000;
@@ -38,25 +38,6 @@ int? parseClipTime(String input) {
       (parts.length == 2 ? int.parse(parts[1].padRight(3, '0')) : 0);
 }
 
-Future<File?> cacheFragmentFrames(String id, String source) async {
-  if (!Platform.isAndroid || !RegExp(r'^[a-f0-9]{32}$').hasMatch(id)) {
-    return null;
-  }
-  try {
-    final dir = await getApplicationCacheDirectory();
-    final file = File('${dir.path}/strip-$id.jpg');
-    if (await file.exists()) return file;
-    final bytes = await const MethodChannel(
-      'media_knowledge/cover',
-    ).invokeMethod<Uint8List>('strip', source);
-    if (bytes == null) return null;
-    await file.writeAsBytes(bytes);
-    return file;
-  } catch (_) {
-    return null; // The ruler and precise input also work without thumbnails.
-  }
-}
-
 class _Draft {
   _Draft(this.start, this.end, this.title);
   String start, end, title;
@@ -65,6 +46,7 @@ class _Draft {
 Future<Map<String, dynamic>?> editFragment(
   BuildContext context, {
   required String id,
+  required Future<String?> Function() frameSource,
   required VideoPlayerController player,
   required Future<void> Function(int, int?) play,
   required Future<void> Function() pause,
@@ -81,7 +63,7 @@ Future<Map<String, dynamic>?> editFragment(
       (total > 60000 ? total : (start + 5000).clamp(0, total));
   final title = original?['name'] as String? ?? '';
   final draft = _Draft(clipTime(start), clipTime(end), title);
-  final frames = cacheFragmentFrames(id, player.dataSource);
+  final frames = videoPreview(id, VideoPreview.strip, frameSource);
   await pause();
   while (true) {
     if (!context.mounted) return null;
@@ -501,13 +483,36 @@ class _TimelineState extends State<_Timeline> {
                         color: const Color(0xff53555b),
                         child: FutureBuilder<File?>(
                           future: widget.frames,
-                          builder: (_, snap) => snap.data == null
-                              ? const SizedBox()
-                              : Image.file(
-                                  snap.data!,
-                                  fit: BoxFit.fill,
-                                  errorBuilder: (_, _, _) => const SizedBox(),
+                          builder: (_, snap) {
+                            if (snap.connectionState ==
+                                ConnectionState.waiting) {
+                              return const Center(
+                                child: SizedBox.square(
+                                  dimension: 18,
+                                  child: CircularProgressIndicator(
+                                    color: Colors.white,
+                                    strokeWidth: 2,
+                                    semanticsLabel: 'Загрузка кадров',
+                                  ),
                                 ),
+                              );
+                            }
+                            const unavailable = Center(
+                              child: Text(
+                                'Кадры недоступны',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            );
+                            if (snap.data == null) return unavailable;
+                            return Image.file(
+                              snap.data!,
+                              fit: BoxFit.fill,
+                              errorBuilder: (_, _, _) => unavailable,
+                            );
+                          },
                         ),
                       ),
                     ),

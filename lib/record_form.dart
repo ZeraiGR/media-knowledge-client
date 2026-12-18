@@ -3,10 +3,9 @@ import 'dart:io';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:flutter/services.dart';
 import 'design.dart';
-import 'fragment_editor.dart';
+import 'video_previews.dart';
 import 'library_api.dart';
 
 // Only this type owns a temporary copy. Desktop paths refer to the original.
@@ -33,25 +32,12 @@ class AndroidVideoFile extends XFile {
   }
 }
 
-Future<File?> coverFile(String id) async {
-  if (!RegExp(r'^[a-f0-9]{32}$').hasMatch(id)) return null;
-  final dir = await getApplicationCacheDirectory();
-  return File('${dir.path}/cover-$id.jpg');
-}
-
 Future<void> cacheCover(XFile source, String id) async {
-  if (!Platform.isAndroid) return;
-  try {
-    final file = await coverFile(id);
-    if (file == null) return;
-    final bytes = await const MethodChannel(
-      'media_knowledge/cover',
-    ).invokeMethod<Uint8List>('preview', source.path);
-    if (bytes != null) await file.writeAsBytes(bytes);
-    await cacheFragmentFrames(id, source.path);
-  } catch (_) {
-    /* The original video is still available without its cached preview. */
-  }
+  Future<String> local() async => source.path;
+  await Future.wait([
+    videoPreview(id, VideoPreview.cover, local),
+    videoPreview(id, VideoPreview.strip, local),
+  ]);
 }
 
 class RecordForm extends StatefulWidget {
