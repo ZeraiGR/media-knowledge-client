@@ -13,13 +13,32 @@ The chat client requires API v0.1.2 or later. Open an existing chat or choose
 “Создать чат” in the active folder. Videos from v0.1.5 appear under “Медиатека”.
 Choose “Добавить” → “Добавить запись”, select one MP4 up to 1 GiB, enter a title
 and optional description, tap “Сохранить” and keep the app open.
-On Android the picker copies video in 64 KiB blocks to private cache, so
+On Android the picker copies video in 64 KiB blocks to private storage excluded
+from backup, so
 leave enough free space for the file. Only its path and display name cross
 the Flutter channel. Replacing or removing the file or closing the editor
 clears the temporary copy. After a process interruption the next Android
 video selection clears leftovers. Video bytes stream directly
 to S3. After confirmation, tap the video in the chat. If confirmation fails,
 retry while the form stays open. This does not repeat the upload.
+If the selected file is unavailable, choose “Заменить файл” and select the
+same video again. The progress bar shows bytes passed to the HTTP client.
+Confirmation is a separate step.
+
+On Android tap “На весь экран” in the upper right to expand the player.
+Rotate the phone for landscape playback. Tap the video to show the controls
+and use Back to leave full screen. Picture-in-picture requires device support
+and permission. The cast button opens Android's screen casting settings.
+Screen sharing can expose everything visible on the phone.
+
+Open “Фрагменты” and tap “+”. Move each handle independently or drag the
+selection or “Сдвинуть” to keep its length. Enter precise times as M:SS or
+H:MM:SS with optional fractional seconds. “Просмотр” plays the selected
+interval. Name it and save, or close and choose whether to discard the draft.
+Tap a saved interval to play it. The pencil edits the same entry.
+On Android the editor caches a strip of up to eight scaled thumbnails
+locally. It can request frames from the signed video source if missing.
+The time controls remain available if frame extraction fails.
 
 Swipe a chat left to edit or remove it. Removing a chat moves its videos to
 the default chat. Long press to pin it, reorder it or change its photo.

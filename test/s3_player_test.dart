@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:media_knowledge/s3_player.dart';
+import 'package:media_knowledge/fragment_editor.dart';
+import 'package:media_knowledge/design.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:video_player_platform_interface/video_player_platform_interface.dart';
 
@@ -101,6 +103,157 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Деталь урока'), findsOneWidget);
       expect(find.text('1:29'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'full screen preserves one stream, position and pause across rotation and back',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final videoId = 'c' * 32;
+      final url =
+          'https://storage.yandexcloud.net/example/videos/$videoId.mp4?X-Amz-Signature=${'b' * 64}';
+      SharedPreferences.setMockInitialValues({
+        'video.positionMs.$videoId.mp4': 89000,
+      });
+      var requests = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: S3Player(
+            videoId: videoId,
+            requestLink: () async {
+              requests++;
+              return url;
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      Future<void> tap(String label) async {
+        await tester.tap(find.byTooltip(label));
+        await tester.pumpAndSettle();
+      }
+
+      await tap('На весь экран');
+      expect(find.byTooltip('Добавить'), findsNothing);
+      tester.view.physicalSize = const Size(844, 390);
+      await tester.pumpAndSettle();
+      expect(player.position.inSeconds, 89);
+      expect(player.playing, isFalse);
+      await tap('Вперёд на 10 секунд');
+      expect(player.position.inSeconds, 99);
+      await tap('Назад на 10 секунд');
+      expect(player.position.inSeconds, 89);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('На весь экран'), findsOneWidget);
+      await tap('Воспроизвести');
+      await tap('На весь экран');
+      await tap('Свернуть');
+      expect(player.playing, isTrue);
+      expect(requests, 1);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  test('clip times include fractional seconds and hours', () {
+    for (final ms in [0, 1, 123, 7400, 59999, 3600000, 6800800]) {
+      expect(parseClipTime(clipTime(ms)), ms);
+    }
+    expect(parseClipTime('1:02.5'), 62500);
+    expect(parseClipTime('1:60'), isNull);
+    expect(parseClipTime('1:01:90'), isNull);
+    expect(parseClipTime('-1'), isNull);
+    expect(parseClipTime(''), isNull);
+  });
+
+  testWidgets(
+    'edit and move a clip, keep draft and preview only the selected interval',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final videoId = 'a' * 32;
+      final url =
+          'https://storage.yandexcloud.net/example/videos/$videoId.mp4?X-Amz-Signature=${'b' * 64}';
+      SharedPreferences.setMockInitialValues({
+        'video.positionMs.$videoId.mp4': 89000,
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: mediaTheme(Brightness.light),
+          home: S3Player(videoId: videoId, requestLink: () async => url),
+        ),
+      );
+      await tester.pumpAndSettle();
+      Future<void> tap(Finder f) async {
+        await tester.tap(f);
+        await tester.pumpAndSettle();
+      }
+
+      await tester.ensureVisible(find.textContaining('Фрагменты'));
+      await tester.pumpAndSettle();
+      await tap(find.textContaining('Фрагменты'));
+      await tap(find.byTooltip('Добавить'));
+      expect(find.text('Новый фрагмент'), findsOneWidget);
+      final fields = find.byType(TextField);
+      Future<void> fill(int index, String s) async {
+        await tester.enterText(fields.at(index), s);
+        await tester.pumpAndSettle();
+      }
+
+      await fill(0, '0:30');
+      await fill(1, '0:20');
+      expect(find.text('Конец должен быть позже начала.'), findsOneWidget);
+      await fill(1, '1:10');
+      await fill(2, 'Движение');
+      final strip = find.byKey(const ValueKey('clip-strip'));
+      final box = tester.getRect(strip);
+      await tester.dragFrom(
+        Offset(box.left + 20 + (box.width - 40) * 50 / 190, box.center.dy),
+        const Offset(300, 0),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('2:30'), findsOneWidget);
+      expect(find.text('0:40'), findsOneWidget);
+      await tester.drag(
+        find.byKey(const ValueKey('clip-move')),
+        const Offset(-350, 0),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(fields.first).controller!.text, '0:00');
+      expect(tester.widget<TextField>(fields.at(1)).controller!.text, '0:40');
+      await fill(0, '0:03');
+      await fill(1, '0:08');
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('Закрыть без сохранения?'), findsOneWidget);
+      await tap(find.text('Продолжить редактирование'));
+      expect(find.text('Движение'), findsOneWidget);
+      await tap(find.text('Просмотр'));
+      expect(player.position.inSeconds, 3);
+      expect(player.playing, isTrue);
+      player.position = const Duration(milliseconds: 8100);
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pumpAndSettle();
+      expect(player.position.inMilliseconds, 8000);
+      expect(player.playing, isFalse);
+      await tap(find.text('Сохранить'));
+      expect(player.position.inSeconds, 89);
+      expect(find.text('0:03–0:08'), findsOneWidget);
+      await tap(find.byTooltip('Редактировать фрагмент'));
+      await fill(2, 'Не сохранять правки');
+      await tap(find.byTooltip('Закрыть').last);
+      await tap(find.text('Не сохранять'));
+      expect(find.text('Движение'), findsOneWidget);
+      await tap(find.byTooltip('На весь экран'));
+      await tap(find.byTooltip('Фрагменты'));
+      await tap(find.text('Движение'));
+      expect(player.position.inSeconds, 3);
+      expect(player.playing, isTrue);
       await tester.pumpWidget(const SizedBox());
     },
   );

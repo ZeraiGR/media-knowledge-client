@@ -169,37 +169,48 @@ class AboutContent extends StatelessWidget {
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
-                  'Обновления',
-                  style: TextStyle(fontWeight: FontWeight.w600),
+                Text(
+                  onDownload != null && !checking ? status : 'Обновления',
+                  style: const TextStyle(fontWeight: FontWeight.w600),
                 ),
                 Text('Стабильный канал', style: small),
               ],
             ),
-            TextButton.icon(
-              onPressed: checking ? null : onCheck,
-              icon: checking
-                  ? const SizedBox.square(
-                      dimension: 15,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(LucideIcons.refreshCw, size: 15),
-              label: Text(checking ? 'Проверяем…' : 'Проверить'),
-            ),
+            if (onDownload != null && !checking)
+              FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+                onPressed: onDownload,
+                icon: const Icon(LucideIcons.download, size: 15),
+                label: const Text(
+                  'Скачать',
+                  style: TextStyle(fontWeight: FontWeight.w600),
+                ),
+              )
+            else
+              TextButton.icon(
+                onPressed: checking ? null : onCheck,
+                icon: checking
+                    ? const SizedBox.square(
+                        dimension: 15,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(LucideIcons.refreshCw, size: 15),
+                label: Text(checking ? 'Проверяем…' : 'Проверить'),
+              ),
           ],
         ),
-        if (status.isNotEmpty)
+        if (status.isNotEmpty && (onDownload == null || checking))
           Padding(
             padding: const EdgeInsets.only(top: 6),
             child: Semantics(
               liveRegion: true,
               child: Text(status, style: small),
             ),
-          ),
-        if (onDownload != null)
-          FilledButton(
-            onPressed: onDownload,
-            child: const Text('Скачать новую версию'),
           ),
       ],
     );

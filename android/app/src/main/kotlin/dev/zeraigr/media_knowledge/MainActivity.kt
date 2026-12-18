@@ -4,12 +4,22 @@ import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Rect
 import android.app.Activity
+import android.app.PictureInPictureParams
+import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.provider.Settings
+import android.util.Rational
 import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.media.MediaMetadataRetriever
 import android.os.Build
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
@@ -17,6 +27,12 @@ import kotlin.concurrent.thread
 
 class MainActivity : FlutterActivity() {
     private var videoResult: MethodChannel.Result? = null
+    private var videoChannel: MethodChannel? = null
+
+    override fun onPictureInPictureModeChanged(active: Boolean, config: Configuration) {
+        super.onPictureInPictureModeChanged(active, config)
+        videoChannel?.invokeMethod("pipChanged", active)
+    }
 
     private companion object {
         const val PICK_VIDEO = 4381
@@ -27,8 +43,35 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
-        MethodChannel(messenger, "media_knowledge/video").setMethodCallHandler { call, result ->
+        videoChannel = MethodChannel(messenger, "media_knowledge/video")
+        videoChannel?.setMethodCallHandler { call, result ->
             when {
+                call.method == "pipAvailable" -> result.success(
+                    Build.VERSION.SDK_INT >= 26 &&
+                        packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+                )
+                call.method == "pip" -> result.success(Build.VERSION.SDK_INT >= 26 && runCatching {
+                    enterPictureInPictureMode(
+                        PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build()
+                    )
+                }.getOrDefault(false))
+                call.method == "castSettings" -> result.success(runCatching {
+                    startActivity(Intent(Settings.ACTION_CAST_SETTINGS))
+                    true
+                }.getOrDefault(false))
+                call.method == "fullscreen" -> {
+                    val controller = WindowCompat.getInsetsController(window, window.decorView)
+                    val bars = WindowInsetsCompat.Type.systemBars()
+                    if (call.arguments == true) {
+                        controller.systemBarsBehavior =
+                            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                        controller.hide(bars)
+                    } else {
+                        controller.show(bars)
+                        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
+                    }
+                    result.success(null)
+                }
                 call.method != "pick" -> result.notImplemented()
                 videoResult != null -> result.error("busy", null, null)
                 else -> {
@@ -50,7 +93,9 @@ class MainActivity : FlutterActivity() {
             messenger.makeBackgroundTaskQueue()
         ).setMethodCallHandler { call, result ->
             val path = call.arguments as? String
-            if (call.method != "preview" || path == null) {
+            if (call.method == "strip" && path != null) {
+                result.success(runCatching { filmstrip(path) }.getOrNull())
+            } else if (call.method != "preview" || path == null) {
                 result.notImplemented()
             } else {
                 result.success(runCatching { preview(path) }.getOrNull())
@@ -96,11 +141,14 @@ class MainActivity : FlutterActivity() {
     // and return metadata to Flutter, never the contents of the video.
     private fun copyVideo(uri: Uri): Map<String, String> {
         if (uri.scheme != "content") throw InvalidVideo()
-        val directory = File(cacheDir, "video-picks")
+        // The form still needs this file while the user edits the draft.
+        // Keep it out of both evictable cache and device backups.
+        val directory = File(noBackupFilesDir, "video-picks")
         if (!directory.isDirectory && !directory.mkdirs()) throw StorageFull()
         if (!cleaned) {
             // Leftovers from a killed process have no surviving editor.
             directory.listFiles()?.forEach { it.delete() }
+            File(cacheDir, "video-picks").listFiles()?.forEach { it.delete() }
             cleaned = true
         }
         var name = "Видео.mp4"
@@ -143,6 +191,42 @@ class MainActivity : FlutterActivity() {
         } catch (e: Exception) {
             file.delete()
             throw e
+        }
+    }
+
+    // Sample one small frame at a time on the background method channel.
+    private fun filmstrip(path: String): ByteArray? {
+        if (Build.VERSION.SDK_INT < 27) return null
+        val video = MediaMetadataRetriever()
+        val strip = Bitmap.createBitmap(800, 100, Bitmap.Config.RGB_565)
+        try {
+            if (path.startsWith("https://storage.yandexcloud.net/")) {
+                video.setDataSource(path, emptyMap())
+            } else {
+                if (!File(path).isFile) return null
+                video.setDataSource(path)
+            }
+            val duration = video.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                ?.toLongOrNull() ?: return null
+            val canvas = Canvas(strip)
+            for (i in 0 until 8) {
+                val frame = video.getScaledFrameAtTime(
+                    duration * 1000 * (2 * i + 1) / 16,
+                    MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 240, 240
+                ) ?: return null
+                val side = minOf(frame.width, frame.height)
+                val x = (frame.width - side) / 2
+                val y = (frame.height - side) / 2
+                canvas.drawBitmap(frame, Rect(x, y, x + side, y + side),
+                    Rect(i * 100, 0, (i + 1) * 100, 100), null)
+                frame.recycle()
+            }
+            val out = ByteArrayOutputStream()
+            strip.compress(Bitmap.CompressFormat.JPEG, 82, out)
+            return out.toByteArray()
+        } finally {
+            strip.recycle()
+            video.release()
         }
     }
 

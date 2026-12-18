@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'design.dart';
+import 'fragment_editor.dart';
 
 class RecordNotes extends StatefulWidget {
   const RecordNotes({
@@ -12,18 +13,26 @@ class RecordNotes extends StatefulWidget {
     required this.prefs,
     required this.position,
     required this.seek,
+    required this.editClip,
+    required this.playClip,
+    required this.initialTab,
+    required this.onTab,
   });
   final String id, title;
+  final int initialTab;
+  final ValueChanged<int> onTab;
   final SharedPreferences prefs;
   final Duration Function() position;
   final ValueChanged<double> seek;
+  final Future<Map<String, dynamic>?> Function(Map<String, dynamic>?) editClip;
+  final void Function(int, int) playClip;
   @override
   State<RecordNotes> createState() => _RecordNotesState();
 }
 
 class _RecordNotesState extends State<RecordNotes> {
   static const tabs = ['Заметки', 'Метки', 'Фрагменты'];
-  int tab = 0;
+  late int tab = widget.initialTab;
   String get key => 'video.annotations.${widget.id}';
   late final items = [
     for (final entry in widget.prefs.getStringList(key) ?? <String>[])
@@ -51,12 +60,19 @@ class _RecordNotesState extends State<RecordNotes> {
     }
   }
 
+  Future<void> edit([Map<String, dynamic>? original]) async {
+    final entry = await widget.editClip(original);
+    if (!mounted || entry == null) return;
+    await persist([...items.where((e) => e != original), entry]);
+  }
+
   Future<void> add() async {
+    if (tab == 2) return edit();
     final ms = widget.position().inMilliseconds;
     var name = '';
     final entry = await panel<Map<String, dynamic>>(
       context,
-      ['Новая заметка', 'Новая метка', 'Новый фрагмент'][tab],
+      ['Новая заметка', 'Новая метка'][tab],
       Builder(
         builder: (ctx) => Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -71,19 +87,12 @@ class _RecordNotesState extends State<RecordNotes> {
               onChanged: (s) => name = s.trim(),
             ),
             const SizedBox(height: 12),
-            if (tab == 2)
-              const Text(
-                'Нажмите «Сохранить» в конце фрагмента во время воспроизведения.',
-              ),
             FilledButton(
               onPressed: () {
-                final end = widget.position().inMilliseconds;
-                if (tab == 2 && end <= ms) return;
                 Navigator.pop(ctx, {
                   'ms': ms,
                   'tab': tab,
                   'name': name.isEmpty ? stamp(ms) : name,
-                  if (tab == 2) 'end': end,
                 });
               },
               child: const Text('Сохранить'),
@@ -117,7 +126,10 @@ class _RecordNotesState extends State<RecordNotes> {
               children: [
                 for (int i = 0; i < tabs.length; i++)
                   TextButton(
-                    onPressed: () => setState(() => tab = i),
+                    onPressed: () {
+                      widget.onTab(i);
+                      setState(() => tab = i);
+                    },
                     style: TextButton.styleFrom(
                       backgroundColor: i == tab
                           ? const Color(0x33ffbe60)
@@ -154,18 +166,35 @@ class _RecordNotesState extends State<RecordNotes> {
         ),
         for (final e in visible) ...[
           InkWell(
-            onTap: () => widget.seek((e['ms'] as int).toDouble()),
+            onTap: () => tab == 2
+                ? widget.playClip(e['ms'], e['end'])
+                : widget.seek((e['ms'] as int).toDouble()),
             child: Row(
               children: [
-                Text(stamp(e['ms']), style: const TextStyle(fontSize: 11)),
+                if (tab == 2)
+                  const Icon(LucideIcons.play, size: 16)
+                else
+                  Text(stamp(e['ms']), style: const TextStyle(fontSize: 11)),
                 const SizedBox(width: 16),
                 Expanded(
-                  child: Text(
-                    e['end'] == null
-                        ? e['name']
-                        : '${e["name"]} · до ${stamp(e["end"])}',
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(e['name']),
+                      if (tab == 2)
+                        Text(
+                          '${clipTime(e["ms"])}–${clipTime(e["end"])}',
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                    ],
                   ),
                 ),
+                if (tab == 2)
+                  IconButton(
+                    tooltip: 'Редактировать фрагмент',
+                    onPressed: () => edit(e),
+                    icon: const Icon(LucideIcons.pencil, size: 16),
+                  ),
                 IconButton(
                   tooltip: 'Удалить',
                   onPressed: () => persist([...items]..remove(e)),

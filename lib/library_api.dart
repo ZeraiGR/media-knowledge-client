@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
 import 'package:http/http.dart' as http;
@@ -147,44 +148,63 @@ class LibraryApi {
     String? nameOverride,
     String description = '',
   }) async {
-    final size = await file.length();
-    if (size < 1 ||
-        size > 1 << 30 ||
-        !file.name.toLowerCase().endsWith('.mp4')) {
+    var sendingFile = false;
+    try {
+      final size = await file.length();
+      if (size < 1 ||
+          size > 1 << 30 ||
+          !file.name.toLowerCase().endsWith('.mp4')) {
+        throw const LibraryError(
+          'Выберите непустое видео MP4 размером до 1 ГиБ.',
+        );
+      }
+      final name = file.name.substring(0, file.name.length - 4).trim();
+      final title =
+          nameOverride ??
+          (name.isEmpty ? 'Видео' : String.fromCharCodes(name.runes.take(180)));
+      final data = await _request('POST', 'videos', {
+        'title': title,
+        'bytes': size,
+        'chatId': ?chatId,
+        if (description.isNotEmpty) 'description': description,
+      });
+      final id = data['id'] as String;
+      final uri = storageUri(data['url'] as String, videoId: id);
+      if (uri == null) {
+        throw const LibraryError('Сервер вернул неверный адрес загрузки.');
+      }
+      sendingFile = true;
+      final response = await client
+          .send(_VideoUpload(uri, file, size, progress))
+          .timeout(const Duration(minutes: 30));
+      await response.stream.drain<void>().timeout(const Duration(seconds: 15));
+      if (response.statusCode != 200) {
+        throw const LibraryError(
+          'Хранилище не приняло файл. Попробуйте загрузить его ещё раз.',
+        );
+      }
+      return VideoEntry(
+        id,
+        title,
+        size,
+        chatId: chatId ?? 'library',
+        description: description,
+      );
+    } on FileSystemException {
       throw const LibraryError(
-        'Выберите непустое видео MP4 размером до 1 ГиБ.',
+        'Файл недоступен. Выберите видео ещё раз через «Заменить файл».',
+      );
+    } catch (e) {
+      if (e is! http.ClientException &&
+          e is! IOException &&
+          e is! TimeoutException) {
+        rethrow;
+      }
+      throw LibraryError(
+        sendingFile
+            ? 'Не удалось передать видео в хранилище. Проверьте интернет и повторите попытку.'
+            : 'Нет связи с медиатекой. Проверьте Tailscale и нажмите «Сохранить» ещё раз.',
       );
     }
-    final name = file.name.substring(0, file.name.length - 4).trim();
-    final title =
-        nameOverride ??
-        (name.isEmpty ? 'Видео' : String.fromCharCodes(name.runes.take(180)));
-    final data = await _request('POST', 'videos', {
-      'title': title,
-      'bytes': size,
-      'chatId': ?chatId,
-      if (description.isNotEmpty) 'description': description,
-    });
-    final id = data['id'] as String;
-    final uri = storageUri(data['url'] as String, videoId: id);
-    if (uri == null) {
-      throw const LibraryError('Сервер вернул неверный адрес загрузки.');
-    }
-    final response = await client
-        .send(_VideoUpload(uri, file, size, progress))
-        .timeout(const Duration(minutes: 30));
-    await response.stream.drain<void>().timeout(const Duration(seconds: 15));
-    if (response.statusCode != 200) {
-      throw const LibraryError(
-        'Хранилище не приняло файл. Попробуйте загрузить его ещё раз.',
-      );
-    }
-    return VideoEntry(
-      id,
-      title,
-      size,
-      chatId: chatId ?? 'library',
-      description: description,
-    );
   }
 }

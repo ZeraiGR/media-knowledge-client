@@ -71,9 +71,14 @@ ThemeData mediaTheme(Brightness brightness) {
   );
 }
 
-Future<T?> panel<T>(BuildContext context, String title, Widget child) {
+Future<T?> panel<T>(
+  BuildContext context,
+  String title,
+  Widget child, {
+  bool bottom = false,
+}) {
   final colors = Theme.of(context).colorScheme;
-  final mobile = MediaQuery.sizeOf(context).width < 720;
+  final mobile = bottom || MediaQuery.sizeOf(context).width < 720;
   final body = Builder(
     builder: (ctx) => SingleChildScrollView(
       padding: EdgeInsets.fromLTRB(
@@ -136,6 +141,7 @@ Future<T?> panel<T>(BuildContext context, String title, Widget child) {
   }
   return showModalBottomSheet<T>(
     context: context,
+    barrierColor: bottom ? Colors.black.withValues(alpha: .28) : null,
     isScrollControlled: true,
     useSafeArea: true,
     backgroundColor: colors.surfaceContainer,
@@ -144,6 +150,55 @@ Future<T?> panel<T>(BuildContext context, String title, Widget child) {
     ),
     builder: (_) => SafeArea(top: false, child: body),
   );
+}
+
+Future<bool> confirmDiscard(
+  BuildContext context, {
+  bool pending = false,
+}) async {
+  return await panel<bool>(
+        context,
+        'Закрыть без сохранения?',
+        Builder(
+          builder: (ctx) => Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                pending
+                    ? 'Подтверждение загрузки будет потеряно.'
+                    : 'Введённые данные будут потеряны.',
+              ),
+              const SizedBox(height: 20),
+              OutlinedButton(
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(0, 44),
+                  side: BorderSide(
+                    color: Theme.of(ctx).colorScheme.outlineVariant,
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text(
+                  'Продолжить редактирование',
+                  textAlign: TextAlign.center,
+                ),
+              ),
+              const SizedBox(height: 8),
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                style: TextButton.styleFrom(
+                  foregroundColor: Theme.of(ctx).colorScheme.error,
+                ),
+                child: const Text('Не сохранять'),
+              ),
+            ],
+          ),
+        ),
+        bottom: true,
+      ) ==
+      true;
 }
 
 class Preference extends StatelessWidget {

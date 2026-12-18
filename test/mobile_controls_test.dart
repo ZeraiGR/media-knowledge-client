@@ -1,0 +1,54 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:media_knowledge/design.dart';
+import 'package:media_knowledge/record_form.dart';
+import 'package:media_knowledge/settings.dart';
+
+void main() {
+  for (final theme in Brightness.values) {
+    testWidgets('Compact download action and upload progress in $theme', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      int downloads = 0;
+      Widget screen(double progress) => MaterialApp(
+        theme: mediaTheme(theme),
+        home: Scaffold(
+          body: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              children: [
+                AboutContent(
+                  info: null,
+                  status: 'Доступна версия 0.1.8',
+                  checking: false,
+                  onCheck: () {},
+                  onDownload: () {
+                    downloads++;
+                  },
+                ),
+                UploadProgress(label: 'Загрузка', progress: progress),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpWidget(screen(.1));
+      expect(find.text('Проверить'), findsNothing);
+      await tester.tap(find.text('Скачать'));
+      expect(downloads, 1);
+      await tester.pumpWidget(screen(.37));
+      await tester.pump(const Duration(milliseconds: 90));
+      final bar = find.byType(LinearProgressIndicator);
+      expect(
+        tester.widget<LinearProgressIndicator>(bar).value,
+        inExclusiveRange(.1, .37),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('37 %'), findsOneWidget);
+      expect(tester.widget<LinearProgressIndicator>(bar).value, .37);
+    });
+  }
+}

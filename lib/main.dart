@@ -114,12 +114,18 @@ class _MediaKnowledgeAppState extends State<MediaKnowledgeApp>
   Future<void> _download() async {
     final update = _update;
     if (update == null) return;
-    final opened = await launchUrl(
-      update.download,
-      mode: LaunchMode.externalApplication,
-    );
+    bool opened;
+    try {
+      opened = await launchUrl(
+        update.download,
+        mode: LaunchMode.externalApplication,
+      );
+    } catch (_) {
+      opened = false;
+    }
     if (!opened && mounted) {
       _status = 'Не удалось открыть загрузку установщика.';
+      _update = null;
       _updates.value++;
     }
   }

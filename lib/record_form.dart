@@ -6,6 +6,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:flutter/services.dart';
 import 'design.dart';
+import 'fragment_editor.dart';
 import 'library_api.dart';
 
 // Only this type owns a temporary copy. Desktop paths refer to the original.
@@ -27,7 +28,7 @@ class AndroidVideoFile extends XFile {
     try {
       await File(path).delete();
     } on FileSystemException {
-      // Android can evict cache files before the form closes.
+      // The copy may already be gone.
     }
   }
 }
@@ -47,6 +48,7 @@ Future<void> cacheCover(XFile source, String id) async {
       'media_knowledge/cover',
     ).invokeMethod<Uint8List>('preview', source.path);
     if (bytes != null) await file.writeAsBytes(bytes);
+    await cacheFragmentFrames(id, source.path);
   } catch (_) {
     /* The original video is still available without its cached preview. */
   }
@@ -189,7 +191,7 @@ class _RecordFormState extends State<RecordForm> {
               ? 'Файл передан. Повторите подтверждение.'
               : e is LibraryError
               ? e.message
-              : 'Не удалось загрузить файл. Проверьте соединение и повторите попытку.';
+              : 'Не удалось добавить запись. Повторите попытку.';
         });
       }
     }
@@ -198,27 +200,7 @@ class _RecordFormState extends State<RecordForm> {
   Future<void> back() async {
     if (busy) return;
     if (file != null || title.text.isNotEmpty || description.text.isNotEmpty) {
-      final leave = await panel<bool>(
-        context,
-        'Выйти без сохранения?',
-        Builder(
-          builder: (ctx) => Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (pending != null)
-                const Text('Подтверждение загрузки будет потеряно.'),
-              FilledButton(
-                onPressed: () => Navigator.pop(ctx, false),
-                child: const Text('Продолжить редактирование'),
-              ),
-              TextButton(
-                onPressed: () => Navigator.pop(ctx, true),
-                child: const Text('Не сохранять'),
-              ),
-            ],
-          ),
-        ),
-      );
+      final leave = await confirmDiscard(context, pending: pending != null);
       if (leave != true || !mounted) return;
     }
     if (mounted) Navigator.pop(context);
@@ -353,7 +335,7 @@ class _RecordFormState extends State<RecordForm> {
                                           color: colors.onSurfaceVariant,
                                         ),
                                       ),
-                                      const SizedBox(height: 8),
+                                      if (!locked) const SizedBox(height: 8),
                                       if (!locked)
                                         OutlinedButton(
                                           onPressed: pick,
@@ -406,27 +388,30 @@ class _RecordFormState extends State<RecordForm> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        if (error != null)
+                        if (error != null) ...[
                           Text(error!, style: TextStyle(color: colors.error)),
-                        if (picking) const LinearProgressIndicator(),
-                        if (busy)
-                          LinearProgressIndicator(
-                            value: pending != null ? null : progress,
-                          ),
-                        FilledButton(
-                          onPressed: busy || picking ? null : save,
-                          child: Text(
-                            picking
+                          const SizedBox(height: 12),
+                        ],
+                        if (busy || picking)
+                          UploadProgress(
+                            label: picking
                                 ? 'Подготовка видео…'
-                                : busy
-                                ? pending != null
-                                      ? 'Подтверждаем…'
-                                      : 'Загрузка · ${(progress * 100).floor()} %'
                                 : pending != null
-                                ? 'Повторить подтверждение'
-                                : 'Сохранить',
+                                ? 'Подтверждаем…'
+                                : 'Загрузка',
+                            progress: picking || pending != null
+                                ? null
+                                : progress,
+                          )
+                        else
+                          FilledButton(
+                            onPressed: save,
+                            child: Text(
+                              pending != null
+                                  ? 'Повторить подтверждение'
+                                  : 'Сохранить',
+                            ),
                           ),
-                        ),
                       ],
                     ),
                   ),
@@ -435,6 +420,56 @@ class _RecordFormState extends State<RecordForm> {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+class UploadProgress extends StatelessWidget {
+  const UploadProgress({
+    super.key,
+    required this.label,
+    required this.progress,
+  });
+  final String label;
+  final double? progress;
+
+  @override
+  Widget build(BuildContext context) {
+    final value = progress;
+    return SizedBox(
+      height: 44,
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  label,
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+              ),
+              if (value != null) Text('${(value * 100).floor()} %'),
+            ],
+          ),
+          const SizedBox(height: 10),
+          TweenAnimationBuilder<double>(
+            tween: Tween(end: value ?? 0),
+            duration: MediaQuery.disableAnimationsOf(context)
+                ? Duration.zero
+                : const Duration(milliseconds: 180),
+            builder: (_, v, _) => LinearProgressIndicator(
+              value: value == null ? null : v,
+              minHeight: 6,
+              borderRadius: BorderRadius.circular(6),
+              color: const Color(0xffffbe60),
+              backgroundColor: Theme.of(
+                context,
+              ).colorScheme.onSurface.withValues(alpha: .06),
+            ),
+          ),
+        ],
       ),
     );
   }

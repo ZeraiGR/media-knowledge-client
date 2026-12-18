@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:file_selector/file_selector.dart';
@@ -58,6 +59,63 @@ void main() {
       expect(methods, ['POST', 'PUT', 'POST', 'POST']);
     },
   );
+
+  test('missing file requests reselection before any network call', () async {
+    final dir = await Directory.systemTemp.createTemp('mk-lost-');
+    addTearDown(() => dir.delete());
+    final selected = File('${dir.path}/clip.mp4');
+    await selected.writeAsBytes(bytes);
+    final picked = XFile(selected.path);
+    expect(await picked.length(), bytes.length);
+    await selected.delete();
+    final api = LibraryApi(
+      origin,
+      MockClient((_) async => fail('unexpected request')),
+    );
+    await expectLater(
+      api.upload(picked, (_) {}),
+      throwsA(
+        isA<LibraryError>().having(
+          (e) => e.message,
+          'message',
+          contains('Выберите видео ещё раз'),
+        ),
+      ),
+    );
+  });
+
+  for (final failure in ['POST', 'PUT']) {
+    test(
+      'distinguish $failure connection errors without exposing links',
+      () async {
+        final methods = <String>[];
+        final api = LibraryApi(
+          origin,
+          MockClient((request) async {
+            methods.add(request.method);
+            if (request.method == failure) {
+              throw http.ClientException('offline', Uri.parse(link));
+            }
+            return json({'url': link, 'id': id});
+          }),
+        );
+        await expectLater(
+          api.upload(file, (_) {}),
+          throwsA(
+            isA<LibraryError>().having(
+              (e) => e.message,
+              'message',
+              allOf(
+                contains(failure == 'POST' ? 'Tailscale' : 'хранилищ'),
+                isNot(contains('Signature')),
+              ),
+            ),
+          ),
+        );
+        expect(methods, failure == 'POST' ? ['POST'] : ['POST', 'PUT']);
+      },
+    );
+  }
 
   test('do not upload to an unexpected host or object', () async {
     for (final address in [
