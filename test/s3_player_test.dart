@@ -1,0 +1,264 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:media_knowledge/s3_player.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:video_player_platform_interface/video_player_platform_interface.dart';
+
+class _TestPlayer extends VideoPlayerPlatform {
+  Duration position = Duration.zero;
+  bool playing = false;
+  bool failSeek = false;
+  late StreamController<VideoEvent> events;
+
+  @override
+  Future<void> init() async {}
+  @override
+  Future<int> createWithOptions(VideoCreationOptions options) async {
+    position = Duration.zero;
+    return 1;
+  }
+
+  @override
+  Stream<VideoEvent> videoEventsFor(int playerId) {
+    events = StreamController<VideoEvent>(onCancel: () async {});
+    events.add(
+      VideoEvent(
+        eventType: VideoEventType.initialized,
+        duration: const Duration(seconds: 190),
+        size: const Size(1280, 720),
+      ),
+    );
+    return events.stream;
+  }
+
+  @override
+  Widget buildViewWithOptions(VideoViewOptions options) => const SizedBox();
+  @override
+  Future<void> setVolume(int playerId, double volume) async {}
+  @override
+  Future<void> setPlaybackSpeed(int playerId, double speed) async {}
+  @override
+  Future<void> setLooping(int playerId, bool looping) async {}
+  @override
+  Future<void> play(int playerId) async => playing = true;
+  @override
+  Future<void> pause(int playerId) async => playing = false;
+  @override
+  Future<void> seekTo(int playerId, Duration target) async {
+    if (failSeek) throw PlatformException(code: 'offline');
+    position = target;
+  }
+
+  @override
+  Future<Duration> getPosition(int playerId) async => position;
+  @override
+  Future<void> dispose(int playerId) async {
+    events.close();
+  }
+}
+
+void main() {
+  const id = '78563dc4-c86c-4321-9657-7ac7a0945f75';
+  const base = 'https://storage.yandexcloud.net/example/infra-probe/$id.bin';
+  final signed = '$base?X-Amz-Signature=${'a' * 64}&X-Amz-Expires=120';
+
+  late _TestPlayer player;
+  setUp(() {
+    final previous = VideoPlayerPlatform.instance;
+    addTearDown(() => VideoPlayerPlatform.instance = previous);
+    player = _TestPlayer();
+    VideoPlayerPlatform.instance = player;
+    SharedPreferences.setMockInitialValues({});
+  });
+
+  testWidgets(
+    'a stream error refreshes once at the last frame, then awaits retry',
+    (tester) async {
+      var requests = 0;
+      Future<String> link() async {
+        requests++;
+        return signed.replaceFirst('a' * 64, requests.toString() * 64);
+      }
+
+      await tester.pumpWidget(MaterialApp(home: S3Player(requestLink: link)));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Пауза'), findsOneWidget);
+      player.position = const Duration(milliseconds: 18800);
+      await tester.pump(const Duration(milliseconds: 100));
+      player.position = const Duration(milliseconds: 19300);
+      await tester.pump(const Duration(milliseconds: 100));
+      player.events.addError(
+        PlatformException(code: 'network', message: signed),
+      );
+      await tester.pumpAndSettle();
+      expect(requests, 2);
+      expect(player.position.inMilliseconds, 19300);
+      expect(player.playing, isTrue);
+      player.events.addError(
+        PlatformException(code: 'network', message: signed),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('00:19'), findsOneWidget);
+      expect(find.textContaining('X-Amz'), findsNothing);
+      await tester.pump(const Duration(seconds: 30));
+      expect(requests, 2);
+      await tester.tap(find.text('Получить новую ссылку'));
+      await tester.pumpAndSettle();
+      expect(requests, 3);
+      expect(player.position.inMilliseconds, 19300);
+      expect(player.playing, isTrue);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets('a renewed link cannot switch the video or unpause it', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({
+      progressKey(probeUri(signed)!): 89000,
+    });
+    var requests = 0;
+    Future<String> link() async =>
+        ++requests == 2 ? signed.replaceFirst(id, '0' * 36) : signed;
+    await tester.pumpWidget(MaterialApp(home: S3Player(requestLink: link)));
+    await tester.pumpAndSettle();
+    player.events.addError(PlatformException(code: 'expired', message: '403'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('01:29'), findsOneWidget);
+    await tester.tap(find.text('Получить новую ссылку'));
+    await tester.pumpAndSettle();
+    expect(player.position.inMilliseconds, 89000);
+    expect(player.playing, isFalse);
+    expect(requests, 3);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a stall triggers recovery but deliberate pause does not', (
+    tester,
+  ) async {
+    var requests = 0;
+    Future<String> link() async => ++requests == 2 ? '' : signed;
+    await tester.pumpWidget(MaterialApp(home: S3Player(requestLink: link)));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Пауза'), findsOneWidget);
+    player.position = const Duration(seconds: 12);
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(const Duration(seconds: 13));
+    await tester.pumpAndSettle();
+    expect(requests, 2);
+    expect(find.textContaining('00:12'), findsOneWidget);
+    await tester.tap(find.text('Получить новую ссылку'));
+    await tester.pumpAndSettle();
+    expect(player.position.inSeconds, 12);
+    await tester.tap(find.byTooltip('Пауза'));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 30));
+    expect(requests, 3);
+    expect(player.playing, isFalse);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets(
+    'a failed manual seek keeps the target until a fresh link arrives',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({
+        progressKey(probeUri(signed)!): 89000,
+      });
+      await tester.pumpWidget(const MaterialApp(home: S3Player()));
+      await tester.enterText(find.byType(TextField), signed);
+      await tester.tap(find.text('Воспроизвести'));
+      await tester.pumpAndSettle();
+      player.failSeek = true;
+      tester.widget<Slider>(find.byType(Slider)).onChangeEnd!(165000);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('02:45'), findsOneWidget);
+      player.failSeek = false;
+      await tester.enterText(
+        find.byType(TextField),
+        signed.replaceFirst('a' * 64, 'b' * 64),
+      );
+      await tester.tap(find.text('Воспроизвести'));
+      await tester.pumpAndSettle();
+      expect(player.position, const Duration(seconds: 165));
+      expect(player.playing, isFalse);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  test('only HTTPS probe links for the storage endpoint are accepted', () {
+    expect(probeUri(' $signed ').toString(), signed);
+    for (final input in [
+      'not a URL',
+      base,
+      signed.replaceFirst('https:', 'http:'),
+      signed.replaceFirst('storage.', 'user:pass@storage.'),
+      signed.replaceFirst('.net/', '.net.example.org/'),
+      signed.replaceFirst('.net/', '.net:123/'),
+      signed.replaceFirst('infra-probe', 'originals'),
+      signed.replaceFirst(id, 'other'),
+      '$signed#fragment',
+    ]) {
+      expect(probeUri(input), isNull);
+    }
+  });
+
+  test('a new signature resumes the same object without storing the URL', () {
+    final key = progressKey(probeUri(signed)!);
+    final renewed = signed.replaceFirst('a' * 64, 'b' * 64);
+    expect(progressKey(probeUri(renewed)!), key);
+    expect(key, 'probe.positionMs.$id.bin');
+    expect(
+      progressKey(probeUri(signed.replaceFirst(id, '0' * 36))!),
+      isNot(key),
+    );
+  });
+
+  test('only a position inside the video is restored', () {
+    const length = Duration(seconds: 190);
+    for (final ms in [null, -10, 0, 190000, 300000]) {
+      expect(resumePoint(ms, length), Duration.zero);
+    }
+    expect(resumePoint(90000, length), const Duration(seconds: 90));
+  });
+
+  testWidgets('reopening stays paused at 01:29 until Play is pressed', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({
+      progressKey(probeUri(signed)!): 89000,
+    });
+    await tester.pumpWidget(const MaterialApp(home: S3Player()));
+    await tester.enterText(find.byType(TextField), signed);
+    await tester.tap(find.text('Воспроизвести'));
+    await tester.pumpAndSettle();
+    expect(player.position, const Duration(seconds: 89));
+    expect(player.playing, isFalse);
+    player.events.add(VideoEvent(eventType: VideoEventType.bufferingStart));
+    await tester.pump();
+    await tester.pump();
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    await tester.pump(const Duration(seconds: 21));
+    expect(find.text('01:29'), findsOneWidget);
+    await tester.tap(find.byTooltip('Воспроизвести'));
+    await tester.pump();
+    expect(player.playing, isTrue);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('invalid source remains masked and can be corrected', (
+    tester,
+  ) async {
+    await tester.pumpWidget(const MaterialApp(home: S3Player()));
+    final field = find.byType(TextField);
+    expect(tester.widget<TextField>(field).obscureText, isTrue);
+    await tester.enterText(field, 'invalid');
+    await tester.tap(find.text('Воспроизвести'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Нужна временная ссылка'), findsOneWidget);
+    expect(tester.widget<TextField>(field).controller!.text, 'invalid');
+    expect(find.byType(Slider), findsNothing);
+  });
+}

@@ -1,10 +1,64 @@
 # Media Knowledge client
 
-Flutter application shell for Android, iOS, macOS and Windows. Includes stable release discovery and direct installer downloads. The media library and player are planned separately.
+Flutter client for a private video library. The app checks for stable releases and offers direct installer downloads.
+
+## Upload and watch
+
+Connect through Tailscale as the owner and enter the private HTTPS server origin.
+The library requires the configured Media Knowledge API v0.1.1 or later.
+Tap “Добавить видео”, choose an MP4 up to 1 GiB and keep the app open.
+The platform picker may create a temporary copy. Video bytes stream directly
+to S3. After the server confirms the object, tap “Смотреть” or select the
+video from the list. If confirmation fails, retry while the app stays open.
+
+The player resumes at the saved position and waits for Play. Progress belongs
+to this device. The client can request a fresh URL for the same video on a
+stream error. Video compatibility depends on device codecs. Keep the original.
+This release has no multipart upload, offline queue or cross-device progress.
 
 ## Development
 
 Flutter 3.44.4 / Dart 3.12.2. Run `flutter pub get --enforce-lockfile`, `flutter analyze`, `flutter test`, then `flutter run` on a supported platform.
+
+## Try S3 playback on macOS
+
+Build the client with Xcode and Flutter using `flutter build macos --release`.
+From this checkout, run the companion script from the adjacent
+`media-knowledge` repository. Set `S3_SIGNER_SSH` to the configured probe
+signer alias. Install FFmpeg with libx264 and drawtext or set `FFMPEG` to its path.
+
+```sh
+python3 ../media-knowledge/ops/storage/play_probe.py build/macos/Build/Products/Release/media_knowledge.app
+```
+
+The script generates a 190-second 720p MP4, uploads it directly to the private
+bucket and opens the player. Pause at 01:30 and close the window. The script
+reopens the same object with a new link. The player stays paused at the saved
+position until you press Play. Compare the on-screen clock with the position
+you paused at. Close the second window to remove that object version.
+A separate run creates a new object and starts playing at zero.
+
+On both launches the player requests focus on the current macOS desktop.
+If you switch away, use ⌘Tab to return to the player before starting another run.
+
+The launcher sets `MK_S3_PROBE=1` for the child process. The player requests
+a URL over stdout and receives it on stdin. The regular Mac start screen also
+accepts a fresh signed test URL via “Открыть видео из S3”. Only path-style
+Yandex Object Storage links under `infra-probe/<UUID>.bin` are supported.
+If opening fails, request a new link or enter a fresh one in manual mode.
+
+During playback, a stream error or 12 seconds without progress triggers one
+automatic link refresh in probe mode. A stalled seek retains its target.
+The replacement player preserves play or pause and re-enables automatic
+retry after five seconds of progress. If recovery fails, restore connectivity
+and press “Получить новую ссылку”. In manual mode, paste a fresh link for
+the same recording. A deliberate pause alone never triggers a retry.
+
+`video_player` uses AVPlayer on Mac. Local preferences keep the playback
+position in milliseconds by test object name, independent of the signature.
+The player checkpoints about every two seconds and on pause or seek.
+Finished recordings restart at zero. No owner media, account login or
+cross-device synchronization is involved.
 
 ## Server connection
 

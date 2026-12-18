@@ -131,6 +131,6 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           python3 scripts/manifest.py "$TAG" dist
-          printf 'Infrastructure preview. macOS and Windows packages are unsigned. iOS distribution is not enabled.\n' > release.md
+          printf 'Upload MP4 videos up to 1 GiB and resume playback from your private library. Requires the owner Tailscale account and a configured Media Knowledge API. macOS and Windows packages are unsigned. iOS distribution is not enabled.\n' > release.md
           gh release create "$TAG" dist/* --title "$TAG" --notes-file release.md --draft --verify-tag
           gh release edit "$TAG" --draft=false --latest

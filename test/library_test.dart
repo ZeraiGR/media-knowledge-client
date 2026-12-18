@@ -1,0 +1,132 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:file_selector/file_selector.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:media_knowledge/library.dart';
+import 'package:media_knowledge/library_api.dart';
+import 'package:media_knowledge/s3_player.dart';
+
+void main() {
+  final origin = Uri.https('example.org');
+  final id = 'c' * 32;
+  final link =
+      'https://storage.yandexcloud.net/example/videos/$id.mp4?X-Amz-Signature=${'d' * 64}';
+  final bytes = Uint8List.fromList([0, 5, 21, 127, 255]);
+  final file = XFile.fromData(bytes, path: 'Лекция.mp4');
+  http.Response json(Object data) =>
+      http.Response.bytes(utf8.encode(jsonEncode(data)), 200);
+
+  test(
+    'only object storage receives video bytes; confirmation can be repeated',
+    () async {
+      final methods = <String>[];
+      final api = LibraryApi(
+        origin,
+        MockClient((request) async {
+          methods.add(request.method);
+          if (request.method == 'PUT') {
+            expect(request.url.toString(), link);
+            expect(request.bodyBytes, bytes);
+            expect(request.headers['content-type'], 'video/mp4');
+            expect(request.headers.containsKey('X-Media-Knowledge'), isFalse);
+            return http.Response('', 200);
+          }
+          expect(request.url.host, origin.host);
+          expect(request.headers['X-Media-Knowledge'], '1');
+          if (request.url.path.endsWith('/complete')) {
+            expect(request.bodyBytes, isEmpty);
+            return http.Response('', methods.length == 3 ? 503 : 204);
+          }
+          expect(jsonDecode(utf8.decode(request.bodyBytes)), {
+            'title': 'Лекция',
+            'bytes': 5,
+          });
+          return json({'id': id, 'url': link});
+        }),
+      );
+      var progress = 0.0;
+      final entry = await api.upload(file, (v) => progress = v);
+      expect(progress, 1);
+      expect(entry.title, 'Лекция');
+      await expectLater(api.complete(entry.id), throwsA(isA<LibraryError>()));
+      await api.complete(entry.id);
+      expect(methods, ['POST', 'PUT', 'POST', 'POST']);
+    },
+  );
+
+  test('do not upload to an unexpected host or object', () async {
+    for (final address in [
+      link.replaceFirst('storage.yandexcloud.net', 'evil.example'),
+      link.replaceFirst(id, 'e' * 32),
+    ]) {
+      final api = LibraryApi(
+        origin,
+        MockClient((request) async {
+          expect(request.method, 'POST');
+          return json({'id': id, 'url': address});
+        }),
+      );
+      await expectLater(api.upload(file, (_) {}), throwsA(isA<LibraryError>()));
+    }
+    expect(storageUri(link, videoId: id), isNotNull);
+    expect(probeUri(link), isNull);
+  });
+
+  test(
+    'reject empty files and unsupported formats before creating metadata',
+    () async {
+      final api = LibraryApi(
+        origin,
+        MockClient((_) async => fail('unexpected request')),
+      );
+      for (final f in [
+        XFile.fromData(bytes, path: 'test.mov'),
+        XFile.fromData(Uint8List(0), path: 'empty.mp4'),
+      ]) {
+        await expectLater(api.upload(f, (_) {}), throwsA(isA<LibraryError>()));
+      }
+    },
+  );
+
+  testWidgets(
+    'a saved video opens its own player and access errors can be retried',
+    (tester) async {
+      var listed = false;
+      final client = MockClient((request) async {
+        if (request.url.path.endsWith('/play')) {
+          expect(request.url.path, '/api/v1/videos/$id/play');
+          return http.Response('', 503);
+        }
+        if (!listed) {
+          listed = true;
+          return http.Response('', 403);
+        }
+        return json([
+          {'id': id, 'title': 'Лекция', 'bytes': 2000000},
+        ]);
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          home: VideoLibrary(
+            origin: origin,
+            client: client,
+            onSettings: () {},
+            updateAvailable: false,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('аккаунт владельца'), findsOneWidget);
+      await tester.tap(find.byTooltip('Обновить список'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Лекция'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<S3Player>(find.byType(S3Player)).videoId, id);
+      expect(find.text('Получить новую ссылку'), findsOneWidget);
+    },
+  );
+}
