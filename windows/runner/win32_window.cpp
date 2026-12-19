@@ -197,6 +197,13 @@ Win32Window::MessageHandler(HWND hwnd,
 
       return 0;
     }
+    case WM_GETMINMAXINFO: {
+      const auto dpi = FlutterDesktopGetDpiForHWND(hwnd);
+      auto* limits = reinterpret_cast<MINMAXINFO*>(lparam);
+      limits->ptMinTrackSize.x = MulDiv(780, dpi, 96);
+      limits->ptMinTrackSize.y = MulDiv(580, dpi, 96);
+      return 0;
+    }
     case WM_SIZE: {
       RECT rect = GetClientArea();
       if (child_content_ != nullptr) {

@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+bool isDesktopPlatform(TargetPlatform platform) =>
+    platform == TargetPlatform.macOS || platform == TargetPlatform.windows;
+
 ThemeData mediaTheme(Brightness brightness) {
   final dark = brightness == Brightness.dark;
   final surface = dark ? const Color(0xff221e22) : Colors.white;

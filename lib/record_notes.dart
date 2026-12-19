@@ -343,7 +343,7 @@ class _RecordNotesState extends State<RecordNotes> {
 
   @override
   Widget build(BuildContext context) {
-    final desktop = Theme.of(context).platform == TargetPlatform.macOS;
+    final desktop = isDesktopPlatform(Theme.of(context).platform);
     final visible = tab == 3
         ? transcript
         : items.where((e) => e['tab'] == tab).toList();

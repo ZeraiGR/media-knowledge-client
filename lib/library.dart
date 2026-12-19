@@ -53,7 +53,7 @@ class _VideoLibraryState extends State<VideoLibrary> {
   List<VideoEntry> videos = [];
   late String folder;
   VideoLibrary get config => widget;
-  bool get desktop => defaultTargetPlatform == TargetPlatform.macOS;
+  bool get desktop => isDesktopPlatform(defaultTargetPlatform);
   final searchFocus = FocusNode();
   VideoEntry? watching;
   bool fullscreen = false;
@@ -1430,7 +1430,7 @@ class _VideoCoverState extends State<VideoCover> {
   Widget build(BuildContext context) => ClipRRect(
     borderRadius: BorderRadius.circular(8),
     child: AspectRatio(
-      aspectRatio: defaultTargetPlatform == TargetPlatform.macOS ? 3.4 : 2.22,
+      aspectRatio: isDesktopPlatform(defaultTargetPlatform) ? 3.4 : 2.22,
       child: Stack(
         fit: StackFit.expand,
         children: [

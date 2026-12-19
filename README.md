@@ -175,6 +175,14 @@ The macOS DMG includes installation instructions, an arrow and an Applications s
 
 macOS and Windows packages are unsigned. iOS is compiled without signing for CI only; it is not an installable IPA and is excluded from the update manifest. Apple Developer, signing and TestFlight remain to be connected. No app-store delivery is configured.
 
+## Windows desktop build 0.1.11+13
+
+This build enables the desktop layout and a Media Foundation playback plugin
+on Windows. The 0.1.11+12 release installer does not include that plugin.
+Use Ctrl+N to create a chat, Ctrl+R to refresh, Ctrl+O to add a recording,
+Ctrl+F to search and Ctrl+, for settings. Windows uses system codecs. Paste
+private links under Settings. Frame previews remain Android and macOS only.
+
 ## Project and operations
 
 [Architecture and infrastructure](https://github.com/ZeraiGR/media-knowledge) · [Release and deployment guide](https://github.com/ZeraiGR/media-knowledge/blob/main/docs/infrastructure.md) · [GitHub Project](https://github.com/users/ZeraiGR/projects/1) · [Detailed documentation](https://github.com/ZeraiGR/personal-docs/tree/main/src/content/docs/personal/media-knowledge)

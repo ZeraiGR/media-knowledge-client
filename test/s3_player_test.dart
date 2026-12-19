@@ -84,15 +84,15 @@ void main() {
   });
 
   testWidgets(
-    'macOS keeps a single player across drag, keyboard and window changes',
+    'desktop keeps a single player across drag, keyboard and window changes',
     (tester) async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final platform = defaultTargetPlatform;
+      final modifierKey = platform == TargetPlatform.windows
+          ? LogicalKeyboardKey.controlLeft
+          : LogicalKeyboardKey.metaLeft;
       tester.view.physicalSize = const Size(1440, 910);
       tester.view.devicePixelRatio = 1;
-      addTearDown(() {
-        tester.view.reset();
-        debugDefaultTargetPlatformOverride = null;
-      });
+      addTearDown(tester.view.reset);
       final videoId = 'c' * 32;
       final signature = 'b' * 64;
       final url =
@@ -208,9 +208,9 @@ void main() {
       await tester.tap(find.byTooltip('Закрыть'));
       await tester.pumpAndSettle();
       expect(dock, findsNothing);
-      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.sendKeyDownEvent(modifierKey);
       await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
-      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await tester.sendKeyUpEvent(modifierKey);
       await tester.pumpAndSettle();
       expect(
         tester.widget<TextField>(find.byType(TextField)).focusNode!.hasFocus,
@@ -219,21 +219,30 @@ void main() {
       await tester.enterText(find.byType(TextField), 'Другое');
       await tester.pumpAndSettle();
       expect(find.text('Записи не найдены'), findsOneWidget);
-      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.sendKeyDownEvent(modifierKey);
       await tester.sendKeyEvent(LogicalKeyboardKey.keyO);
-      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await tester.sendKeyUpEvent(modifierKey);
       await tester.pumpAndSettle();
       expect(find.widgetWithText(Dialog, 'Добавить запись'), findsOneWidget);
       await tester.tap(find.byTooltip('Назад'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Настройки  ⌘,'));
+      await tester.tap(
+        find.byTooltip(
+          platform == TargetPlatform.windows
+              ? 'Настройки  Ctrl+,'
+              : 'Настройки  ⌘,',
+        ),
+      );
       await tester.pumpAndSettle();
       await tester.tap(find.text('Папки'));
       await tester.pumpAndSettle();
       expect(find.byType(ReorderableListView), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
-      debugDefaultTargetPlatformOverride = null;
     },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.macOS,
+      TargetPlatform.windows,
+    }),
   );
 
   testWidgets(

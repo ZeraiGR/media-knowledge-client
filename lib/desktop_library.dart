@@ -4,6 +4,11 @@ class _DesktopLibrary extends StatelessWidget {
   const _DesktopLibrary(this.library);
   final _VideoLibraryState library;
 
+  bool get windows => defaultTargetPlatform == TargetPlatform.windows;
+  String get modifier => windows ? 'Ctrl+' : '⌘';
+  SingleActivator shortcut(LogicalKeyboardKey key) =>
+      SingleActivator(key, control: windows, meta: !windows);
+
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
@@ -25,20 +30,16 @@ class _DesktopLibrary extends StatelessWidget {
       bindings: library.fullscreen
           ? {}
           : {
-              const SingleActivator(LogicalKeyboardKey.keyN, meta: true):
-                  library.edit,
-              const SingleActivator(LogicalKeyboardKey.keyR, meta: true):
-                  library.load,
+              shortcut(LogicalKeyboardKey.keyN): library.edit,
+              shortcut(LogicalKeyboardKey.keyR): library.load,
               if (chat != null && !library.plan)
-                const SingleActivator(LogicalKeyboardKey.keyO, meta: true):
-                    library.add,
+                shortcut(LogicalKeyboardKey.keyO): library.add,
               if (chat != null || library.plan)
-                const SingleActivator(LogicalKeyboardKey.keyF, meta: true): () {
+                shortcut(LogicalKeyboardKey.keyF): () {
                   library.closePlayer();
                   library.searchFocus.requestFocus();
                 },
-              const SingleActivator(LogicalKeyboardKey.comma, meta: true):
-                  library.toggleSettings,
+              shortcut(LogicalKeyboardKey.comma): library.toggleSettings,
               const SingleActivator(LogicalKeyboardKey.escape): () {
                 if (open != null) {
                   library.closePlayer();
@@ -187,7 +188,7 @@ class _DesktopLibrary extends StatelessWidget {
             ),
             const SizedBox(width: 34),
             Tooltip(
-              message: 'Настройки  ⌘,',
+              message: 'Настройки  $modifier,',
               child: TextButton.icon(
                 onPressed: library.toggleSettings,
                 icon: Badge(
@@ -294,7 +295,7 @@ class _DesktopLibrary extends StatelessWidget {
                 ),
               ),
               IconButton(
-                tooltip: 'Новый чат  ⌘N',
+                tooltip: 'Новый чат  ${modifier}N',
                 onPressed: library.edit,
                 icon: const Icon(LucideIcons.plus, size: 18),
               ),
@@ -502,7 +503,7 @@ class _DesktopLibrary extends StatelessWidget {
                 ),
               ),
               IconButton(
-                tooltip: 'Обновить список  ⌘R',
+                tooltip: 'Обновить список  ${modifier}R',
                 onPressed: library.loading ? null : library.load,
                 icon: const Icon(LucideIcons.refreshCw, size: 16),
               ),

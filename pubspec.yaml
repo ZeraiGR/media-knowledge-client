@@ -1,7 +1,7 @@
 name: media_knowledge
 description: Media Knowledge client infrastructure and application updates.
 publish_to: none
-version: 0.1.11+12
+version: 0.1.11+13
 environment:
   sdk: ^3.12.2
 dependencies:
@@ -19,6 +19,7 @@ dependencies:
   shared_preferences: ^2.5.6
   url_launcher: ^6.3.3
   video_player: 2.11.1
+  video_player_win: 3.3.2
 dev_dependencies:
   file_selector_platform_interface: ^2.7.0
   flutter_test:
