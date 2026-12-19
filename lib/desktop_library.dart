@@ -134,6 +134,7 @@ class _DesktopLibrary extends StatelessWidget {
                       key: ValueKey(open.id),
                       title: open.title,
                       videoId: open.id,
+                      format: open.format,
                       editRecording: () => library.editEntry(open),
                       requestLink: () => library.api.playback(open.id),
                       onClose: library.closePlayer,
@@ -598,6 +599,21 @@ class _DesktopLibrary extends StatelessWidget {
                   onPressed: library.add,
                   label: const Text('Добавить запись'),
                 ),
+                const SizedBox(width: 10),
+                Flexible(
+                  child: FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                    ),
+                    onPressed: library.composePost,
+                    icon: const Icon(LucideIcons.fileText, size: 16),
+                    label: const Text(
+                      'Написать пост',
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
                 const SizedBox(width: 30),
               ],
             ),

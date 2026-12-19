@@ -13,7 +13,7 @@ import 'record_timeline.dart';
 import 'record_links.dart';
 import 'fragment_editor.dart';
 
-Uri? storageUri(String input, {String? videoId}) {
+Uri? storageUri(String input, {String? videoId, String format = 'mp4'}) {
   final uri = Uri.tryParse(input.trim());
   if (uri == null ||
       uri.scheme != 'https' ||
@@ -26,9 +26,9 @@ Uri? storageUri(String input, {String? videoId}) {
               r'^/[a-z0-9.-]+/infra-probe/[a-f0-9-]{36}\.bin$',
             ).hasMatch(uri.path)
           : RegExp(
-                  r'^/[a-z0-9.-]+/videos/[a-f0-9]{32}\.mp4$',
+                  r'^/[a-z0-9.-]+/videos/[a-f0-9]{32}\.(mp4|mp3|wav|m4a)$',
                 ).hasMatch(uri.path) &&
-                uri.pathSegments.last == '$videoId.mp4') ||
+                uri.pathSegments.last == '$videoId.$format') ||
       !RegExp(
         r'^[a-f0-9]{64}$',
       ).hasMatch(uri.queryParameters['X-Amz-Signature'] ?? '')) {
@@ -67,6 +67,7 @@ class S3Player extends StatefulWidget {
     this.requestLink,
     this.editRecording,
     this.videoId,
+    this.format = 'mp4',
     this.onClose,
     this.onFullscreen,
     this.onChats,
@@ -75,6 +76,8 @@ class S3Player extends StatefulWidget {
   });
   final Future<String> Function()? requestLink;
   final String? videoId;
+  final String format;
+  bool get audio => format != 'mp4';
   final Future<String?> Function()? editRecording;
   final VoidCallback? onChats, onSettings, onClose;
   final ValueChanged<bool>? onFullscreen;
@@ -125,6 +128,7 @@ class _S3PlayerState extends State<S3Player>
     await showSharing(
       context,
       id: widget.videoId!,
+      format: widget.format,
       title: _title,
       prefs: _prefs!,
       position: _player!.value.position.inMilliseconds,
@@ -159,7 +163,9 @@ class _S3PlayerState extends State<S3Player>
         }
       });
       _platform.invokeMethod<bool>('pipAvailable').then((ok) {
-        if (mounted) setState(() => _pipAvailable = ok == true);
+        if (mounted) {
+          setState(() => _pipAvailable = !widget.audio && ok == true);
+        }
       });
     }
     if (docked) {
@@ -204,7 +210,11 @@ class _S3PlayerState extends State<S3Player>
           ? _input.text
           : await request().timeout(const Duration(seconds: 35));
       if (!mounted) return;
-      final uri = storageUri(input, videoId: widget.videoId);
+      final uri = storageUri(
+        input,
+        videoId: widget.videoId,
+        format: widget.format,
+      );
       if (uri == null) {
         if (request != null) throw StateError('Signing unavailable');
         _error =
@@ -290,8 +300,8 @@ class _S3PlayerState extends State<S3Player>
     _releasePlayer();
     setState(() {
       _error = widget.requestLink != null
-          ? 'Не удалось воспроизвести видео. Проверьте сеть и запросите новую ссылку.'
-          : 'Не удалось воспроизвести видео. Проверьте сеть и вставьте свежую ссылку.';
+          ? 'Не удалось воспроизвести запись. Проверьте сеть и запросите новую ссылку.'
+          : 'Не удалось воспроизвести запись. Проверьте сеть и вставьте свежую ссылку.';
     });
   }
 
@@ -390,10 +400,17 @@ class _S3PlayerState extends State<S3Player>
       return await editFragment(
         context,
         id: widget.videoId!,
-        frameSource: () async {
-          final link = await widget.requestLink?.call() ?? player.dataSource;
-          return storageUri(link, videoId: widget.videoId)?.toString();
-        },
+        frameSource: widget.audio
+            ? null
+            : () async {
+                final link =
+                    await widget.requestLink?.call() ?? player.dataSource;
+                return storageUri(
+                  link,
+                  videoId: widget.videoId,
+                  format: widget.format,
+                )?.toString();
+              },
         player: player,
         play: _playClip,
         pause: _pauseClip,
@@ -694,7 +711,7 @@ class _S3PlayerState extends State<S3Player>
                     const CircularProgressIndicator(),
                     if (_position > Duration.zero) ...[
                       const SizedBox(height: 16),
-                      Text('Восстанавливаем видео с ${_time(_position)}…'),
+                      Text('Восстанавливаем запись с ${_time(_position)}…'),
                     ],
                   ],
                 )
@@ -838,7 +855,7 @@ class _S3PlayerState extends State<S3Player>
     color: Colors.black,
     child: ValueListenableBuilder(
       valueListenable: player,
-      child: VideoPlayer(player),
+      child: widget.audio ? const AudioArtwork() : VideoPlayer(player),
       builder: (context, value, video) {
         final pos = _drag ?? value.position.inMilliseconds.toDouble();
         final end = value.duration.inMilliseconds.toDouble();
@@ -902,7 +919,7 @@ class _S3PlayerState extends State<S3Player>
                     : null,
                 child: Center(
                   child: AspectRatio(
-                    aspectRatio: value.aspectRatio,
+                    aspectRatio: widget.audio ? 16 / 9 : value.aspectRatio,
                     child: video,
                   ),
                 ),

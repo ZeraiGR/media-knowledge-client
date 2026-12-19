@@ -78,7 +78,7 @@ void main() {
         isA<LibraryError>().having(
           (e) => e.message,
           'message',
-          contains('Выберите видео ещё раз'),
+          contains('Выберите файл ещё раз'),
         ),
       ),
     );

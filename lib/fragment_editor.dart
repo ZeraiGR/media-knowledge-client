@@ -46,7 +46,7 @@ class _Draft {
 Future<Map<String, dynamic>?> editFragment(
   BuildContext context, {
   required String id,
-  required Future<String?> Function() frameSource,
+  required Future<String?> Function()? frameSource,
   required VideoPlayerController player,
   required Future<void> Function(int, int?) play,
   required Future<void> Function() pause,
@@ -63,11 +63,13 @@ Future<Map<String, dynamic>?> editFragment(
       (total > 60000 ? total : (start + 5000).clamp(0, total));
   final title = original?['name'] as String? ?? '';
   final draft = _Draft(clipTime(start), clipTime(end), title);
-  final frames = videoPreview(
-    id,
-    VideoPreview.strip,
-    frameSource,
-  ).timeout(const Duration(seconds: 30), onTimeout: () => null);
+  final frames = frameSource == null
+      ? null
+      : videoPreview(
+          id,
+          VideoPreview.strip,
+          frameSource,
+        ).timeout(const Duration(seconds: 30), onTimeout: () => null);
   await pause();
   while (true) {
     if (!context.mounted) return null;
@@ -110,7 +112,7 @@ class _Editor extends StatefulWidget {
   final VideoPlayerController player;
   final Future<void> Function(int, int?) play;
   final Future<void> Function() pause;
-  final Future<File?> frames;
+  final Future<File?>? frames;
   final int total;
   @override
   State<_Editor> createState() => _EditorState();
@@ -349,7 +351,7 @@ class _Timeline extends StatefulWidget {
   });
   final int total, start, end;
   final VideoPlayerController player;
-  final Future<File?> frames;
+  final Future<File?>? frames;
   final void Function(int, int) change;
   final ValueChanged<int> seek;
   @override
@@ -485,39 +487,46 @@ class _TimelineState extends State<_Timeline> {
                       borderRadius: BorderRadius.circular(7),
                       child: ColoredBox(
                         color: const Color(0xff53555b),
-                        child: FutureBuilder<File?>(
-                          future: widget.frames,
-                          builder: (_, snap) {
-                            if (snap.connectionState ==
-                                ConnectionState.waiting) {
-                              return const Center(
-                                child: SizedBox.square(
-                                  dimension: 18,
-                                  child: CircularProgressIndicator(
-                                    color: Colors.white,
-                                    strokeWidth: 2,
-                                    semanticsLabel: 'Загрузка кадров',
-                                  ),
+                        child: widget.frames == null
+                            ? const Center(
+                                child: Icon(
+                                  Icons.graphic_eq,
+                                  color: Colors.white70,
                                 ),
-                              );
-                            }
-                            const unavailable = Center(
-                              child: Text(
-                                'Кадры недоступны',
-                                style: TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 12,
-                                ),
+                              )
+                            : FutureBuilder<File?>(
+                                future: widget.frames,
+                                builder: (_, snap) {
+                                  if (snap.connectionState ==
+                                      ConnectionState.waiting) {
+                                    return const Center(
+                                      child: SizedBox.square(
+                                        dimension: 18,
+                                        child: CircularProgressIndicator(
+                                          color: Colors.white,
+                                          strokeWidth: 2,
+                                          semanticsLabel: 'Загрузка кадров',
+                                        ),
+                                      ),
+                                    );
+                                  }
+                                  const unavailable = Center(
+                                    child: Text(
+                                      'Кадры недоступны',
+                                      style: TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 12,
+                                      ),
+                                    ),
+                                  );
+                                  if (snap.data == null) return unavailable;
+                                  return Image.file(
+                                    snap.data!,
+                                    fit: BoxFit.fill,
+                                    errorBuilder: (_, _, _) => unavailable,
+                                  );
+                                },
                               ),
-                            );
-                            if (snap.data == null) return unavailable;
-                            return Image.file(
-                              snap.data!,
-                              fit: BoxFit.fill,
-                              errorBuilder: (_, _, _) => unavailable,
-                            );
-                          },
-                        ),
                       ),
                     ),
                   ),

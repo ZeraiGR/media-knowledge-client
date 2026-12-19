@@ -1,6 +1,6 @@
 # Media Knowledge client
 
-Flutter client for a private video library. The app checks for stable releases and offers direct installer downloads.
+Flutter client for a private media library. The app checks for stable releases and offers direct installer downloads.
 
 ## Upload and watch
 
@@ -9,20 +9,20 @@ Connect through Tailscale as the owner. On a new installation tap “Подкл�
 the saved origin. To change it, open “Настройки” → “Участники и доступ” →
 “Подключение”. Update checks live under “О приложении и обновления”.
 
-The chat client requires API v0.1.2 or later. Open an existing chat or choose
+The chat client requires API v0.1.4 or later. Open an existing chat or choose
 “Создать чат” in the active folder. Videos from v0.1.5 appear under “Медиатека”.
-Choose “Добавить” → “Добавить запись”, select one MP4 up to 1 GiB, enter a title
+Choose “Добавить” → “Добавить запись”, select one MP4, MP3, M4A or WAV file up to 1 GiB, enter a title
 and optional description, tap “Сохранить” and keep the app open.
-On Android the picker copies video in 64 KiB blocks to private storage excluded
+On Android the picker copies files in 64 KiB blocks to private storage excluded
 from backup, so
 leave enough free space for the file. Only its path and display name cross
 the Flutter channel. Replacing or removing the file or closing the editor
 clears the temporary copy. After a process interruption the next Android
-video selection clears leftovers. Video bytes stream directly
-to S3. After confirmation, tap the video in the chat. If confirmation fails,
+file selection clears leftovers. Media bytes stream directly
+to S3. After confirmation, tap the recording in the chat. If confirmation fails,
 retry while the form stays open. This does not repeat the upload.
 If the selected file is unavailable, choose “Заменить файл” and select the
-same video again. The progress bar shows bytes passed to the HTTP client.
+same file again. The progress bar shows bytes passed to the HTTP client.
 Confirmation is a separate step.
 
 On Android tap “На весь экран” in the upper right to expand the player.
@@ -43,13 +43,18 @@ Older uploads and cache misses use a fresh signed URL to read byte ranges
 directly from S3, up to 48 requests of 256 KiB per image. The time controls
 remain available if the device cannot decode frames or the network fails.
 
-Swipe a chat left to edit or remove it. Removing a chat moves its videos to
+Swipe a chat left to edit or remove it. Removing a chat moves its materials to
 the default chat. Long press to pin it, reorder it or change its photo.
 Drag the left grip in “Настройки → Папки” to reorder tabs. The first tab
-opens on restart. Chat names, folder assignments and videos live on the server.
+opens on restart. Chat names, folder assignments, posts and media metadata live on the server.
 Empty folders, tab order, chat order, pins, profile name, photos, theme,
 annotations and playback progress are device-local.
-The current release is owner-only. Text posts and public sharing are unavailable.
+The library is owner-only. Choose “Добавить” → “Написать пост” for a text
+post. The toolbar inserts Markdown with ++ for underline. Use the eye icon
+to preview it. Enter a title and body, then save. The API stores full posts
+in PostgreSQL (64 KiB JSON limit). Open a card for the full text or use
+the pencil to edit. The private link is `mediaknowledge://post/{id}`.
+The app does not fetch remote images embedded in posts.
 
 The player resumes at the saved position and waits for Play. Progress belongs
 to this device. The client can request a fresh URL for the same video on a
@@ -58,7 +63,7 @@ This release has no multipart upload, offline queue or cross-device progress.
 
 ## Recording tools in 0.1.10
 
-The pencil on a video card edits its title and description through API 0.1.3.
+The pencil on a recording card edits its title and description through API 0.1.4.
 The video, annotations and saved position keep their original IDs. Use
 “Настройки → Профиль” to change the displayed name and profile image locally.
 

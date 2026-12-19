@@ -19,6 +19,21 @@ class Chat {
   final String id, title, folder;
 }
 
+const mediaTypes = {
+  'mp4': 'video/mp4',
+  'mp3': 'audio/mpeg',
+  'm4a': 'audio/mp4',
+  'wav': 'audio/wav',
+};
+String? mediaFormat(String name) {
+  final dot = name.lastIndexOf('.');
+  if (dot < 0) return null;
+  final format = name.substring(dot + 1).toLowerCase();
+  return mediaTypes.containsKey(format) ? format : null;
+}
+
+const fileHint = 'MP4, MP3, M4A или WAV до 1 ГиБ';
+
 class VideoEntry {
   const VideoEntry(
     this.id,
@@ -26,6 +41,7 @@ class VideoEntry {
     this.bytes, {
     this.chatId = 'library',
     this.description = '',
+    this.format = 'mp4',
   });
   factory VideoEntry.fromJson(Map<String, dynamic> row) => VideoEntry(
     row['id'],
@@ -33,19 +49,22 @@ class VideoEntry {
     row['bytes'],
     chatId: row['chatId'] ?? 'library',
     description: row['description'] ?? '',
+    format: row['format'] ?? 'mp4',
   );
   final String id;
   final String title;
   final int bytes;
-  final String chatId, description;
+  final String chatId, description, format;
+  bool get isAudio => mediaTypes[format]?.startsWith('audio/') == true;
+  bool get isPost => format == 'post';
 }
 
 class _VideoUpload extends http.BaseRequest {
-  _VideoUpload(Uri uri, this.file, int size, this.progress)
+  _VideoUpload(Uri uri, this.file, int size, String contentType, this.progress)
     : super('PUT', uri) {
     contentLength = size;
     followRedirects = false;
-    headers['Content-Type'] = 'video/mp4';
+    headers['Content-Type'] = contentType;
   }
   final XFile file;
   final void Function(double) progress;
@@ -85,7 +104,13 @@ class LibraryApi {
       ..headers['X-Media-Knowledge'] = '1';
     if (data != null) {
       req.bodyBytes = utf8.encode(jsonEncode(data));
-      if (req.bodyBytes.length > 2048) {
+      if (path.startsWith('posts')) {
+        if (req.bodyBytes.length > 65536) {
+          throw const LibraryError(
+            'Сократите текст поста. Размер запроса превышает 64 КиБ.',
+          );
+        }
+      } else if (req.bodyBytes.length > 2048) {
         throw const LibraryError('Сократите название или описание.');
       }
       req.headers['Content-Type'] = 'application/json';
@@ -133,9 +158,32 @@ class LibraryApi {
   }
 
   Future<List<VideoEntry>> list() async {
-    final rows = await _request('GET', 'videos') as List;
+    final rows = await _request('GET', 'videos?materials=1') as List;
     return [for (final row in rows) VideoEntry.fromJson(row)];
   }
+
+  VideoEntry _post(Map<String, dynamic> data) => VideoEntry(
+    data['id'],
+    data['title'],
+    0,
+    chatId: data['chatId'],
+    description: data['body'],
+    format: 'post',
+  );
+  Future<VideoEntry> post(String id) async =>
+      _post(await _request('GET', 'posts/$id'));
+  Future<VideoEntry> savePost(
+    String chatId,
+    String title,
+    String body, {
+    String? id,
+  }) async => _post(
+    await _request('POST', id == null ? 'posts' : 'posts/$id', {
+      if (id == null) 'chatId': chatId,
+      'title': title,
+      'body': body,
+    }),
+  );
 
   Future<VideoEntry> editVideo(
     String id,
@@ -173,31 +221,35 @@ class LibraryApi {
     var sendingFile = false;
     try {
       final size = await file.length();
-      if (size < 1 ||
-          size > 1 << 30 ||
-          !file.name.toLowerCase().endsWith('.mp4')) {
-        throw const LibraryError(
-          'Выберите непустое видео MP4 размером до 1 ГиБ.',
-        );
+      final format = mediaFormat(file.name);
+      if (size < 1 || size > 1 << 30 || format == null) {
+        throw const LibraryError('Выберите непустой файл. $fileHint.');
       }
       final name = file.name.substring(0, file.name.length - 4).trim();
       final title =
           nameOverride ??
-          (name.isEmpty ? 'Видео' : String.fromCharCodes(name.runes.take(180)));
+          (name.isEmpty
+              ? 'Запись'
+              : String.fromCharCodes(name.runes.take(180)));
       final data = await _request('POST', 'videos', {
         'title': title,
         'bytes': size,
+        if (format != 'mp4') 'format': format,
         'chatId': ?chatId,
         if (description.isNotEmpty) 'description': description,
       });
       final id = data['id'] as String;
-      final uri = storageUri(data['url'] as String, videoId: id);
+      final uri = storageUri(
+        data['url'] as String,
+        videoId: id,
+        format: format,
+      );
       if (uri == null) {
         throw const LibraryError('Сервер вернул неверный адрес загрузки.');
       }
       sendingFile = true;
       final response = await client
-          .send(_VideoUpload(uri, file, size, progress))
+          .send(_VideoUpload(uri, file, size, mediaTypes[format]!, progress))
           .timeout(const Duration(minutes: 30));
       await response.stream.drain<void>().timeout(const Duration(seconds: 15));
       if (response.statusCode != 200) {
@@ -211,10 +263,11 @@ class LibraryApi {
         size,
         chatId: chatId ?? 'library',
         description: description,
+        format: format,
       );
     } on FileSystemException {
       throw const LibraryError(
-        'Файл недоступен. Выберите видео ещё раз через «Заменить файл».',
+        'Файл недоступен. Выберите файл ещё раз через «Заменить файл».',
       );
     } catch (e) {
       if (e is! http.ClientException &&
@@ -224,7 +277,7 @@ class LibraryApi {
       }
       throw LibraryError(
         sendingFile
-            ? 'Не удалось передать видео в хранилище. Проверьте интернет и повторите попытку.'
+            ? 'Не удалось передать файл в хранилище. Проверьте интернет и повторите попытку.'
             : 'Нет связи с медиатекой. Проверьте Tailscale и нажмите «Сохранить» ещё раз.',
       );
     }

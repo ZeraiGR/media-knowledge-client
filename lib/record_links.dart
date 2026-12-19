@@ -13,15 +13,33 @@ final playbackRoutes = RouteObserver<PageRoute<dynamic>>();
 
 const linkChannel = MethodChannel('media_knowledge/links');
 
+class AudioArtwork extends StatelessWidget {
+  const AudioArtwork({super.key});
+  @override
+  Widget build(BuildContext context) => const DecoratedBox(
+    decoration: BoxDecoration(
+      gradient: LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [Color(0xff344a5d), Color(0xff142332)],
+      ),
+    ),
+    child: Center(
+      child: Icon(LucideIcons.audioLines, size: 86, color: Colors.white30),
+    ),
+  );
+}
+
 class RecordLink {
-  const RecordLink(this.id, {this.start = 0, this.end});
+  const RecordLink(this.id, {this.start = 0, this.end, this.post = false});
   final String id;
   final int start;
   final int? end;
+  final bool post;
   @override
   String toString() => Uri(
     scheme: 'mediaknowledge',
-    host: 'video',
+    host: post ? 'post' : 'video',
     path: '/$id',
     queryParameters: start == 0 && end == null
         ? null
@@ -30,6 +48,10 @@ class RecordLink {
 
   static RecordLink? parse(String value) {
     if (value.length > 160) return null;
+    final post = RegExp(
+      r'^mediaknowledge://post/([a-f0-9]{32})$',
+    ).firstMatch(value.trim());
+    if (post != null) return RecordLink(post[1]!, post: true);
     final match = RegExp(
       r'^mediaknowledge://video/([a-f0-9]{32})(?:\?start=([0-9]{1,10})(?:&end=([0-9]{1,10}))?)?$',
     ).firstMatch(value.trim());
@@ -47,30 +69,34 @@ Future<void> showSharing(
   required String title,
   required SharedPreferences prefs,
   required Future<String> Function() playback,
+  String format = 'mp4',
   int? position,
   Annotation? fragment,
 }) async {
   final clips = annotations(prefs, id).where((e) => e['tab'] == 2).toList();
-  final point = position ?? prefs.getInt('video.positionMs.$id.mp4') ?? 0;
+  final point = position ?? prefs.getInt('video.positionMs.$id.$format') ?? 0;
   var choice = fragment == null
       ? 0
       : clips.indexWhere(
               (e) => e['ms'] == fragment['ms'] && e['end'] == fragment['end'],
             ) +
             2;
-  final choices = <({String label, RecordLink link})>[
-    (label: 'С начала', link: RecordLink(id)),
-    (
-      label: 'С позиции · ${clipTime(point)}',
-      link: RecordLink(id, start: point),
-    ),
-    for (final clip in clips)
-      (
-        label:
-            '${clip["name"]} · ${clipTime(clip["ms"])}–${clipTime(clip["end"])}',
-        link: RecordLink(id, start: clip['ms'], end: clip['end']),
-      ),
-  ];
+  final isPost = format == 'post';
+  final choices = isPost
+      ? [(label: 'Пост', link: RecordLink(id, post: true))]
+      : <({String label, RecordLink link})>[
+          (label: 'С начала', link: RecordLink(id)),
+          (
+            label: 'С позиции · ${clipTime(point)}',
+            link: RecordLink(id, start: point),
+          ),
+          for (final clip in clips)
+            (
+              label:
+                  '${clip["name"]} · ${clipTime(clip["ms"])}–${clipTime(clip["end"])}',
+              link: RecordLink(id, start: clip['ms'], end: clip['end']),
+            ),
+        ];
   String? feedback;
   Timer? reset;
   await panel<void>(
@@ -90,29 +116,37 @@ Future<void> showSharing(
               style: const TextStyle(fontWeight: FontWeight.w600),
             ),
             const SizedBox(height: 10),
-            DropdownButton<int>(
-              value: choice,
-              isExpanded: true,
-              items: [
-                for (final (index, v) in choices.indexed)
-                  DropdownMenuItem(
-                    value: index,
-                    child: Text(v.label, overflow: TextOverflow.ellipsis),
-                  ),
-              ],
-              onChanged: (v) => update(() {
-                choice = v!;
-                feedback = null;
-              }),
-            ),
+            if (!isPost)
+              DropdownButton<int>(
+                value: choice,
+                isExpanded: true,
+                items: [
+                  for (final (index, v) in choices.indexed)
+                    DropdownMenuItem(
+                      value: index,
+                      child: Text(v.label, overflow: TextOverflow.ellipsis),
+                    ),
+                ],
+                onChanged: (v) => update(() {
+                  choice = v!;
+                  feedback = null;
+                }),
+              ),
             Row(
               children: [
                 const Expanded(child: Text('Личная ссылка')),
-                IconButton(
-                  tooltip: 'Предпросмотр',
-                  icon: const Icon(LucideIcons.eye, size: 18),
-                  onPressed: () => openShared(ctx, item.link, title, playback),
-                ),
+                if (!isPost)
+                  IconButton(
+                    tooltip: 'Предпросмотр',
+                    icon: const Icon(LucideIcons.eye, size: 18),
+                    onPressed: () => openShared(
+                      ctx,
+                      item.link,
+                      title,
+                      playback,
+                      format: format,
+                    ),
+                  ),
               ],
             ),
             SelectableText(text, style: const TextStyle(fontSize: 13)),
@@ -185,14 +219,18 @@ Future<void> openShared(
   BuildContext context,
   RecordLink link,
   String title,
-  Future<String> Function() playback,
-) => Navigator.push<void>(
+  Future<String> Function() playback, {
+  String format = "mp4",
+}) => Navigator.push<void>(
   context,
-  MaterialPageRoute(builder: (_) => _SharedPlayer(link, title, playback)),
+  MaterialPageRoute(
+    builder: (_) => _SharedPlayer(link, title, playback, format),
+  ),
 );
 
 class _SharedPlayer extends StatefulWidget {
-  const _SharedPlayer(this.link, this.title, this.playback);
+  const _SharedPlayer(this.link, this.title, this.playback, this.format);
+  final String format;
   final RecordLink link;
   final String title;
   final Future<String> Function() playback;
@@ -225,7 +263,11 @@ class _SharedPlayerState extends State<_SharedPlayer> with RouteAware {
 
   Future<void> load() async {
     try {
-      final uri = storageUri(await widget.playback(), videoId: widget.link.id);
+      final uri = storageUri(
+        await widget.playback(),
+        videoId: widget.link.id,
+        format: widget.format,
+      );
       if (!mounted) return;
       if (uri == null) throw const FormatException();
       final p = player = VideoPlayerController.networkUrl(uri);
@@ -299,7 +341,9 @@ class _SharedPlayerState extends State<_SharedPlayer> with RouteAware {
                       child: Center(
                         child: AspectRatio(
                           aspectRatio: value.aspectRatio,
-                          child: VideoPlayer(p),
+                          child: widget.format == 'mp4'
+                              ? VideoPlayer(p)
+                              : const AudioArtwork(),
                         ),
                       ),
                     ),

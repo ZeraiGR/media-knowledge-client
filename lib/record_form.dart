@@ -79,10 +79,21 @@ class _RecordFormState extends State<RecordForm> {
           : await openFile(
               acceptedTypeGroups: const [
                 XTypeGroup(
-                  label: 'MP4',
-                  extensions: ['mp4'],
-                  mimeTypes: ['video/mp4'],
-                  uniformTypeIdentifiers: ['public.mpeg-4'],
+                  label: 'Аудио или видео',
+                  extensions: ['mp4', 'mp3', 'm4a', 'wav'],
+                  mimeTypes: [
+                    'video/mp4',
+                    'audio/mpeg',
+                    'audio/mp4',
+                    'audio/wav',
+                    'audio/x-wav',
+                  ],
+                  uniformTypeIdentifiers: [
+                    'public.mpeg-4',
+                    'public.mp3',
+                    'public.mpeg-4-audio',
+                    'com.microsoft.waveform-audio',
+                  ],
                 ),
               ],
             );
@@ -91,10 +102,8 @@ class _RecordFormState extends State<RecordForm> {
       if (!mounted) return;
       if (length <= 0 ||
           length > 1 << 30 ||
-          !selected.name.toLowerCase().endsWith('.mp4')) {
-        setState(
-          () => error = 'Выберите непустое видео MP4 размером до 1 ГиБ.',
-        );
+          mediaFormat(selected.name) == null) {
+        setState(() => error = 'Выберите непустой файл. $fileHint.');
         return;
       }
       final name = String.fromCharCodes(
@@ -118,9 +127,9 @@ class _RecordFormState extends State<RecordForm> {
       if (mounted) {
         setState(
           () => error = switch (e.code) {
-            'invalid' => 'Выберите непустое видео MP4 размером до 1 ГиБ.',
+            'invalid' => 'Выберите непустой файл. $fileHint.',
             'space' =>
-              'Не хватает места для временной копии видео. Освободите место и повторите попытку.',
+              'Не хватает места для временной копии файла. Освободите место и повторите попытку.',
             _ => 'Не удалось прочитать файл. Выберите его ещё раз.',
           },
         );
@@ -143,7 +152,7 @@ class _RecordFormState extends State<RecordForm> {
     if (busy || picking) return;
     FocusScope.of(context).unfocus();
     if (file == null || title.text.trim().isEmpty) {
-      setState(() => error = 'Укажите название и выберите видео MP4.');
+      setState(() => error = 'Укажите название и выберите файл.');
       return;
     }
     setState(() {
@@ -164,10 +173,12 @@ class _RecordFormState extends State<RecordForm> {
       if (!mounted) return;
       setState(() {});
       await widget.api.complete(pending!.id);
-      await cacheCover(
-        file!,
-        pending!.id,
-      ).timeout(const Duration(seconds: 3), onTimeout: () {});
+      if (!pending!.isAudio) {
+        await cacheCover(
+          file!,
+          pending!.id,
+        ).timeout(const Duration(seconds: 3), onTimeout: () {});
+      }
       if (mounted) Navigator.pop(context, pending);
     } catch (e) {
       if (mounted) {
@@ -279,6 +290,13 @@ class _RecordFormState extends State<RecordForm> {
                                           fontWeight: FontWeight.w500,
                                         ),
                                       ),
+                                      const SizedBox(height: 4),
+                                      Text(
+                                        fileHint,
+                                        style: Theme.of(
+                                          context,
+                                        ).textTheme.bodySmall,
+                                      ),
                                     ],
                                   ),
                                 ),
@@ -296,8 +314,10 @@ class _RecordFormState extends State<RecordForm> {
                             child: Row(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                const Icon(
-                                  LucideIcons.fileVideoCamera,
+                                Icon(
+                                  mediaFormat(file!.name) == 'mp4'
+                                      ? LucideIcons.fileVideoCamera
+                                      : LucideIcons.music,
                                   size: 24,
                                 ),
                                 const SizedBox(width: 12),
@@ -381,7 +401,7 @@ class _RecordFormState extends State<RecordForm> {
                         if (busy || picking)
                           UploadProgress(
                             label: picking
-                                ? 'Подготовка видео…'
+                                ? 'Подготовка файла…'
                                 : pending != null
                                 ? 'Подтверждаем…'
                                 : 'Загрузка',

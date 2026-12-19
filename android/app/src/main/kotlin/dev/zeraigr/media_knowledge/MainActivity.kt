@@ -117,7 +117,11 @@ class MainActivity : FlutterActivity() {
                     try {
                         startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                             addCategory(Intent.CATEGORY_OPENABLE)
-                            type = "video/mp4"
+                            type = "*/*"
+                            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf(
+                                "video/mp4", "audio/mpeg", "audio/mp3", "audio/mp4",
+                                "audio/x-m4a", "audio/wav", "audio/x-wav"
+                            ))
                         }, PICK_VIDEO)
                     } catch (_: Exception) {
                         videoResult = null
@@ -189,7 +193,7 @@ class MainActivity : FlutterActivity() {
             File(cacheDir, "video-picks").listFiles()?.forEach { it.delete() }
             cleaned = true
         }
-        var name = "Видео.mp4"
+        var name = "Запись"
         val columns = arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)
         contentResolver.query(uri, columns, null, null, null)?.use { cursor ->
             if (cursor.moveToFirst()) {
@@ -203,12 +207,19 @@ class MainActivity : FlutterActivity() {
                 }
             }
         }
-        if (!name.endsWith(".mp4", ignoreCase = true)) {
-            if (contentResolver.getType(uri) != "video/mp4") throw InvalidVideo()
-            name += ".mp4"
+        var extension = name.substringAfterLast('.', "").lowercase()
+        if (extension !in setOf("mp4", "mp3", "m4a", "wav")) {
+            extension = when (contentResolver.getType(uri)) {
+                "video/mp4" -> "mp4"
+                "audio/mp3", "audio/mpeg" -> "mp3"
+                "audio/mp4", "audio/x-m4a" -> "m4a"
+                "audio/wav", "audio/x-wav" -> "wav"
+                else -> throw InvalidVideo()
+            }
+            name += ".$extension"
         }
         // The provider controls the display name. Never use it as a local path.
-        val file = File.createTempFile("clip-", ".mp4", directory)
+        val file = File.createTempFile("clip-", ".$extension", directory)
         try {
             val input = contentResolver.openInputStream(uri) ?: throw IOException()
             input.use {

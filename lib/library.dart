@@ -11,6 +11,7 @@ import 'chat_forms.dart';
 import 'design.dart';
 import 'library_api.dart';
 import 'record_form.dart';
+import 'posts.dart';
 import 'record_links.dart';
 import 's3_player.dart';
 import 'video_previews.dart';
@@ -144,6 +145,10 @@ class _VideoLibraryState extends State<VideoLibrary> {
   Future<String?> editEntry(VideoEntry original) async {
     final item = videos.where((v) => v.id == original.id).firstOrNull;
     if (item == null) return null;
+    if (item.isPost) {
+      await showPost(item, edit: true);
+      return null;
+    }
     final result = await editRecording(context, api, item);
     if (!mounted || result == null) return null;
     setState(() {
@@ -200,10 +205,20 @@ class _VideoLibraryState extends State<VideoLibrary> {
       final entries = await api.list();
       if (!mounted) return;
       final item = entries.where((e) => e.id == link.id).firstOrNull;
-      if (item == null) {
+      if (item == null || item.isPost != link.post) {
         throw const LibraryError('Запись не найдена в этой медиатеке.');
       }
-      await openShared(context, link, item.title, () => api.playback(link.id));
+      if (item.isPost) {
+        await showPost(item);
+        return;
+      }
+      await openShared(
+        context,
+        link,
+        item.title,
+        () => api.playback(link.id),
+        format: item.format,
+      );
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -356,7 +371,7 @@ class _VideoLibraryState extends State<VideoLibrary> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(
-              'Записи из «${chat.title}» перейдут в «${chats.firstWhere((c) => c.id == "library").title}».',
+              'Записи и посты из «${chat.title}» перейдут в «${chats.firstWhere((c) => c.id == "library").title}».',
             ),
             const SizedBox(height: 16),
             FilledButton(
@@ -560,7 +575,54 @@ class _VideoLibraryState extends State<VideoLibrary> {
     });
   }
 
+  Future<void> composePost() => showPost(null, edit: true);
+  Future<void> showPost(VideoEntry? item, {bool edit = false}) async {
+    final chatId = item?.chatId ?? selected!.id;
+    final page = PostPage(
+      api: api,
+      chatId: chatId,
+      id: item?.id,
+      editing: edit,
+      prefs: prefs,
+      follow: follow,
+      onSaved: (entry) {
+        if (!mounted) return;
+        setState(() {
+          final index = videos.indexWhere((v) => v.id == entry.id);
+          if (index < 0) {
+            search.clear();
+            videos.insert(0, entry);
+          } else {
+            videos[index] = entry;
+          }
+        });
+      },
+    );
+    if (desktop) {
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => Dialog(
+          clipBehavior: Clip.antiAlias,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: SizedBox(width: 760, height: 740, child: page),
+        ),
+      );
+    } else {
+      await Navigator.push<void>(
+        context,
+        MaterialPageRoute(builder: (_) => page),
+      );
+    }
+  }
+
   void play(VideoEntry item) {
+    if (item.isPost) {
+      showPost(item);
+      return;
+    }
     if (desktop) {
       setState(() => watching = item);
       return;
@@ -570,6 +632,7 @@ class _VideoLibraryState extends State<VideoLibrary> {
       MaterialPageRoute(
         builder: (_) => S3Player(
           videoId: item.id,
+          format: item.format,
           editRecording: () => editEntry(item),
           title: item.title,
           requestLink: () => api.playback(item.id),
@@ -666,7 +729,7 @@ class _VideoLibraryState extends State<VideoLibrary> {
                         padding: const EdgeInsets.symmetric(horizontal: 8),
                       ),
                       leadingIcon: const Icon(LucideIcons.fileText, size: 17),
-                      onPressed: null,
+                      onPressed: composePost,
                       child: const Text('Написать пост'),
                     ),
                   ],
@@ -1042,8 +1105,45 @@ class _VideoLibraryState extends State<VideoLibrary> {
                 ],
               ),
               const SizedBox(height: 12),
-              VideoCover(key: ValueKey(e.id), id: e.id, api: api),
-              const SizedBox(height: 12),
+              if (!e.isPost) ...[
+                if (e.isAudio)
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(10),
+                    child: SizedBox(
+                      height: 78,
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          const AudioArtwork(),
+                          const Align(
+                            alignment: Alignment.centerLeft,
+                            child: Padding(
+                              padding: EdgeInsets.only(left: 16),
+                              child: Icon(
+                                Icons.play_circle_fill,
+                                size: 38,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ),
+                          Align(
+                            alignment: Alignment.centerRight,
+                            child: Padding(
+                              padding: const EdgeInsets.only(right: 16),
+                              child: Text(
+                                e.format.toUpperCase(),
+                                style: const TextStyle(color: Colors.white),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  )
+                else
+                  VideoCover(key: ValueKey(e.id), id: e.id, api: api),
+                const SizedBox(height: 12),
+              ],
               Text(
                 e.title,
                 style: const TextStyle(
@@ -1056,7 +1156,9 @@ class _VideoLibraryState extends State<VideoLibrary> {
                 Padding(
                   padding: const EdgeInsets.only(top: 8),
                   child: Text(
-                    e.description,
+                    e.isPost ? postExcerpt(e.description) : e.description,
+                    maxLines: e.isPost ? 4 : null,
+                    overflow: e.isPost ? TextOverflow.ellipsis : null,
                     style: const TextStyle(fontSize: 13, height: 1.6),
                   ),
                 ),
@@ -1067,6 +1169,7 @@ class _VideoLibraryState extends State<VideoLibrary> {
                     onPressed: () => showSharing(
                       context,
                       id: e.id,
+                      format: e.format,
                       title: e.title,
                       prefs: prefs,
                       playback: () => api.playback(e.id),
@@ -1227,7 +1330,7 @@ class _VideoLibraryState extends State<VideoLibrary> {
                       padding: const EdgeInsets.all(24),
                       child: Text(
                         query.isEmpty
-                            ? 'Здесь пока нет записей. Нажмите «Добавить», чтобы выбрать видео.'
+                            ? 'Здесь пока нет записей. Нажмите «Добавить», чтобы создать пост или выбрать файл.'
                             : 'Записи не найдены',
                         textAlign: TextAlign.center,
                       ),
