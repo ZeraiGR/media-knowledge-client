@@ -131,6 +131,11 @@ class LibraryApi {
         'Запись недоступна или сервер ещё не поддерживает редактирование.',
       );
     }
+    if (res.statusCode == 409 && path == 'chats/move-folder') {
+      throw const LibraryError(
+        'Список чатов изменился. Проверьте папку и повторите попытку.',
+      );
+    }
     if (res.statusCode == 204) return null;
     if (res.statusCode != 200) {
       throw const LibraryError(
@@ -152,6 +157,14 @@ class LibraryApi {
           'folder': folder,
         }),
       );
+
+  Future<void> moveFolder(String from, String to, int count) async {
+    await _request('POST', 'chats/move-folder', {
+      'from': from,
+      'to': to,
+      'count': count,
+    });
+  }
 
   Future<void> removeChat(String id) async {
     await _request('POST', 'chats/$id/remove');

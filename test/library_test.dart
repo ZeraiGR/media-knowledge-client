@@ -151,6 +151,115 @@ void main() {
     },
   );
 
+  testWidgets(
+    'folder swipe, cancellation, conflict and safe transfer survive restart',
+    (tester) async {
+      tester.view.physicalSize = const Size(360, 760);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      SharedPreferences.setMockInitialValues({
+        'chatPins': <String>['library'],
+        'chatOrder': <String>['other', 'library'],
+      });
+      final prefs = await SharedPreferences.getInstance();
+      var folder = 'Обучение';
+      var calls = 0;
+      final client = MockClient((r) async {
+        if (r.url.path.endsWith('/move-folder')) {
+          expect(r.method, 'POST');
+          expect(jsonDecode(utf8.decode(r.bodyBytes)), {
+            'from': 'Обучение',
+            'to': 'Работа',
+            'count': 2,
+          });
+          if (++calls == 1) return http.Response('', 409);
+          folder = 'Работа';
+          return http.Response('', 204);
+        }
+        if (r.url.path.endsWith('/chats')) {
+          return json([
+            {'id': 'library', 'title': 'Первый', 'folder': folder},
+            {'id': 'other', 'title': 'Второй', 'folder': folder},
+          ]);
+        }
+        return json([]);
+      });
+      Future<void> start() async {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: VideoLibrary(
+              origin: origin,
+              client: client,
+              prefs: prefs,
+              onAbout: () {},
+              onConnect: () {},
+              toggleTheme: () {},
+              updateAvailable: false,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> tap(Finder f) async {
+        await tester.tap(f);
+        await tester.pumpAndSettle();
+      }
+
+      await start();
+      await tap(find.text('Настройки'));
+      await tap(find.text('Папки'));
+      final startX = tester.getTopLeft(find.text('Обучение')).dx;
+      await tester.drag(find.text('Обучение'), const Offset(-165, 0));
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(find.text('Обучение')).dx, closeTo(startX, 1));
+      await tap(find.byTooltip('Удалить'));
+      expect(find.text('2 чата'), findsOneWidget);
+      final confirm = find.widgetWithText(
+        OutlinedButton,
+        'Перенести и удалить папку',
+      );
+      expect(tester.widget<OutlinedButton>(confirm).onPressed, isNull);
+      await tap(find.text('Отмена'));
+      expect(calls, 0);
+      await tap(find.byTooltip('Удалить'));
+      await tap(find.text('Работа').last);
+      await tap(confirm);
+      expect(calls, 1);
+      expect(find.text('Обучение'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      await tap(find.byTooltip('Удалить'));
+      await tap(find.text('Работа').last);
+      await tap(confirm);
+      expect(calls, 2);
+      expect(prefs.getStringList('folders'), ['Работа', 'Личное']);
+      await tap(find.byTooltip('Действия с папкой: Личное'));
+      await tap(find.text('Редактировать'));
+      await tester.enterText(find.byType(TextFormField), 'Практика');
+      await tap(find.text('Сохранить'));
+      await tap(find.byTooltip('Действия с папкой: Практика'));
+      await tap(find.text('Удалить'));
+      await tap(find.text('Удалить папку'));
+      expect(calls, 2);
+      await tap(find.byTooltip('Действия с папкой: Работа'));
+      await tap(find.text('Удалить'));
+      expect(find.textContaining('Сначала создайте'), findsOneWidget);
+      expect(confirm, findsNothing);
+      await tap(find.text('Отмена'));
+      await tester.pumpWidget(const SizedBox());
+      await prefs.reload();
+      await start();
+      expect(prefs.getStringList('folders'), ['Работа']);
+      expect(prefs.getStringList('chatPins'), ['library']);
+      expect(prefs.getStringList('chatOrder'), ['other', 'library']);
+      expect(find.text('Первый'), findsOneWidget);
+      expect(find.text('Второй'), findsOneWidget);
+      expect(find.text('Обучение'), findsNothing);
+      expect(find.text('Личное'), findsNothing);
+    },
+  );
+
   testWidgets('folder drag updates tabs and restores order on restart', (
     tester,
   ) async {

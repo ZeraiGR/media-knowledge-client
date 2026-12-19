@@ -471,17 +471,24 @@ void main() {
           SliderTheme.of(tester.element(find.byType(Slider))).trackShape!
               as ChapterTrack;
       expect(track().timeline.titleAt(4000), 'Движение');
-      await tap(find.byTooltip('Поделиться фрагментом'));
+      await tap(find.byTooltip('Действия с фрагментом: Движение'));
+      await tap(find.text('Поделиться'));
       expect(
         find.text('mediaknowledge://video/$videoId?start=3000&end=8000'),
         findsOneWidget,
       );
       await tap(find.byTooltip('Закрыть').last);
-      await tap(find.byTooltip('Редактировать фрагмент'));
+      await tap(find.byTooltip('Действия с фрагментом: Движение'));
+      await tap(find.text('Редактировать'));
       await fill(2, 'Не сохранять правки');
       await tap(find.byTooltip('Закрыть').last);
       await tap(find.text('Не сохранять'));
       expect(find.text('Движение'), findsOneWidget);
+      await tap(find.byTooltip('Действия с фрагментом: Движение'));
+      await tap(find.text('Удалить фрагмент'));
+      expect(find.text('Удалить фрагмент?'), findsOneWidget);
+      await tap(find.text('Отмена'));
+      expect(track().timeline.titleAt(4000), 'Движение');
       await tap(find.byTooltip('На весь экран'));
       expect(track().timeline.titleAt(4000), 'Движение');
       await tap(find.byTooltip('Фрагменты'));

@@ -345,3 +345,49 @@ class FieldLabel extends StatelessWidget {
     ),
   );
 }
+
+class ActionDots extends StatelessWidget {
+  const ActionDots(this.tooltip, this.actions, {this.child, super.key});
+
+  final String tooltip;
+  final List<(IconData, String, VoidCallback)> actions;
+  final Widget? child;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    const dots = Icon(LucideIcons.ellipsis, size: 18);
+    return PopupMenuButton<int>(
+      tooltip: tooltip,
+      position: PopupMenuPosition.under,
+      color: colors.surfaceContainer,
+      elevation: 3,
+      menuPadding: const EdgeInsets.symmetric(vertical: 4),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(10),
+        side: BorderSide(color: colors.outlineVariant),
+      ),
+      itemBuilder: (_) => [
+        for (final (index, action) in actions.indexed)
+          PopupMenuItem(
+            value: index,
+            height: 44,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(action.$1, size: 16),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(action.$2, style: const TextStyle(fontSize: 14)),
+                ),
+              ],
+            ),
+          ),
+      ],
+      onSelected: (index) => actions[index].$3(),
+      icon: child == null ? dots : null,
+      child: child,
+    );
+  }
+}

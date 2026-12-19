@@ -2,7 +2,9 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:path_provider/path_provider.dart';
 import 'design.dart';
@@ -43,7 +45,26 @@ Future<String?> editName(
   );
 }
 
+const _avatarError =
+    'Не удалось открыть фото. Выберите JPG, PNG или WebP до 20 МБ и 50 Мп.';
+
 Future<Uint8List?> pickAvatar() async {
+  if (defaultTargetPlatform == TargetPlatform.android) {
+    final path = await const MethodChannel(
+      'media_knowledge/video',
+    ).invokeMethod<String>('pickAvatar');
+    if (path == null) return null;
+    final copy = File(path);
+    try {
+      return await _avatarPng(await ui.ImmutableBuffer.fromFilePath(path));
+    } finally {
+      try {
+        await copy.delete();
+      } on FileSystemException {
+        // Android may already have evicted the cached copy.
+      }
+    }
+  }
   final image = await openFile(
     acceptedTypeGroups: const [
       XTypeGroup(
@@ -58,10 +79,13 @@ Future<Uint8List?> pickAvatar() async {
   if (await image.length() > 20 * 1024 * 1024) {
     throw const FormatException();
   }
-  final buffer = await ui.ImmutableBuffer.fromUint8List(
-    await image.readAsBytes(),
+  return _avatarPng(
+    await ui.ImmutableBuffer.fromUint8List(await image.readAsBytes()),
   );
-  final ui.Codec codec;
+}
+
+Future<Uint8List> _avatarPng(ui.ImmutableBuffer buffer) async {
+  final ui.FrameInfo frame;
   try {
     final descriptor = await ui.ImageDescriptor.encoded(buffer);
     try {
@@ -71,7 +95,7 @@ Future<Uint8List?> pickAvatar() async {
       final longest = descriptor.width > descriptor.height
           ? descriptor.width
           : descriptor.height;
-      codec = await descriptor.instantiateCodec(
+      final codec = await descriptor.instantiateCodec(
         targetWidth: longest > 256
             ? (descriptor.width * 256 / longest).round().clamp(1, 256)
             : null,
@@ -79,17 +103,25 @@ Future<Uint8List?> pickAvatar() async {
             ? (descriptor.height * 256 / longest).round().clamp(1, 256)
             : null,
       );
+      try {
+        // Flutter still needs the descriptor while its worker decodes the frame.
+        frame = await codec.getNextFrame();
+      } finally {
+        codec.dispose();
+      }
     } finally {
       descriptor.dispose();
     }
   } finally {
     buffer.dispose();
   }
-  final frame = await codec.getNextFrame();
-  codec.dispose();
-  final data = await frame.image.toByteData(format: ui.ImageByteFormat.png);
-  frame.image.dispose();
-  return data?.buffer.asUint8List();
+  try {
+    final data = await frame.image.toByteData(format: ui.ImageByteFormat.png);
+    if (data == null) throw const FormatException();
+    return Uint8List.sublistView(data);
+  } finally {
+    frame.image.dispose();
+  }
 }
 
 class ChatForm extends StatefulWidget {
@@ -118,10 +150,7 @@ class _ChatFormState extends State<ChatForm> {
       }
     } catch (_) {
       if (mounted) {
-        setState(
-          () =>
-              error = 'Не удалось открыть фото. Выберите изображение до 20 МБ.',
-        );
+        setState(() => error = _avatarError);
       }
     }
   }
@@ -322,7 +351,7 @@ class _ProfileFormState extends State<ProfileForm> {
         });
       }
     } catch (_) {
-      if (mounted) setState(() => error = 'Выберите изображение до 20 МБ.');
+      if (mounted) setState(() => error = _avatarError);
     }
   }
 

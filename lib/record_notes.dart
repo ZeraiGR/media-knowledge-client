@@ -367,17 +367,15 @@ class _RecordNotesState extends State<RecordNotes> {
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
-                  if (widget.onEdit != null)
-                    IconButton(
-                      tooltip: 'Редактировать запись',
-                      onPressed: widget.onEdit,
-                      icon: const Icon(LucideIcons.pencil, size: 16),
+                  ActionDots('Действия с записью', [
+                    (
+                      LucideIcons.share2,
+                      'Поделиться',
+                      () => widget.share(null),
                     ),
-                  IconButton(
-                    tooltip: 'Поделиться записью',
-                    onPressed: () => widget.share(null),
-                    icon: const Icon(LucideIcons.share2, size: 16),
-                  ),
+                    if (widget.onEdit != null)
+                      (LucideIcons.pencil, 'Редактировать', widget.onEdit!),
+                  ]),
                 ],
               ),
               const SizedBox(height: 8),
@@ -436,34 +434,51 @@ class _RecordNotesState extends State<RecordNotes> {
                       ),
                     const SizedBox(width: 12),
                     Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            e['name'],
-                            maxLines: tab == 3 ? null : 2,
-                            overflow: tab == 3 ? null : TextOverflow.ellipsis,
-                          ),
-                          if (tab == 2)
-                            Text(
-                              '${clipTime(e["ms"])}–${clipTime(e["end"])}',
-                              style: const TextStyle(fontSize: 12),
-                            ),
-                        ],
+                      child: Text(
+                        e['name'],
+                        maxLines: tab == 3
+                            ? null
+                            : tab == 2
+                            ? 1
+                            : 2,
+                        overflow: tab == 3 ? null : TextOverflow.ellipsis,
+                        style: tab == 2
+                            ? const TextStyle(
+                                fontWeight: FontWeight.w600,
+                                fontSize: 13,
+                              )
+                            : null,
                       ),
                     ),
-                    if (tab == 2)
-                      IconButton(
-                        tooltip: 'Поделиться фрагментом',
-                        onPressed: () => widget.share(e),
-                        icon: const Icon(LucideIcons.share2, size: 16),
+                    if (tab == 2) ...[
+                      const SizedBox(width: 6),
+                      Text(
+                        '${clipTime(e["ms"])}–${clipTime(e["end"])}',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        ),
                       ),
-                    if (tab != 3) ...[
+                    ],
+                    if (tab == 2)
+                      ActionDots('Действия с фрагментом: ${e['name']}', [
+                        (
+                          LucideIcons.share2,
+                          'Поделиться',
+                          () => widget.share(e),
+                        ),
+                        (LucideIcons.pencil, 'Редактировать', () => edit(e)),
+                        (
+                          LucideIcons.trash2,
+                          'Удалить фрагмент',
+                          () => remove(e),
+                        ),
+                      ])
+                    else if (tab != 3) ...[
                       IconButton(
                         tooltip: [
                           'Редактировать заметку',
                           'Редактировать метку',
-                          'Редактировать фрагмент',
                         ][tab],
                         onPressed: () => edit(e),
                         icon: const Icon(LucideIcons.pencil, size: 16),

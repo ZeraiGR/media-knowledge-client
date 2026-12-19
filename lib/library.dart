@@ -17,6 +17,7 @@ import 's3_player.dart';
 import 'video_previews.dart';
 
 part 'desktop_library.dart';
+part 'folder_settings.dart';
 
 class VideoLibrary extends StatefulWidget {
   const VideoLibrary({
@@ -43,12 +44,9 @@ class VideoLibrary extends StatefulWidget {
 class _VideoLibraryState extends State<VideoLibrary> {
   late final api = LibraryApi(widget.origin, widget.client);
   SharedPreferences get prefs => widget.prefs;
-  late final folders = <String>{
-    ...?prefs.getStringList('folders'),
-    'Обучение',
-    'Работа',
-    'Личное',
-  };
+  late final folders =
+      (prefs.getStringList('folders') ?? ['Обучение', 'Работа', 'Личное'])
+          .toSet();
   late final pins = prefs.getStringList('chatPins') ?? [];
   late final order = prefs.getStringList('chatOrder') ?? [];
   List<Chat> chats = [];
@@ -69,7 +67,7 @@ class _VideoLibraryState extends State<VideoLibrary> {
   @override
   void initState() {
     super.initState();
-    folder = folders.first;
+    folder = folders.firstOrNull ?? '';
     linkChannel.setMethodCallHandler((call) async {
       if (call.method == 'incoming') await takeLink();
     });
@@ -247,6 +245,7 @@ class _VideoLibraryState extends State<VideoLibrary> {
         chats = rooms;
         videos = entries;
         folders.addAll(chats.map((c) => c.folder));
+        if (folder.isEmpty) folder = folders.firstOrNull ?? '';
         if (selected != null) {
           selected = chats.where((c) => c.id == selected!.id).firstOrNull;
         }
@@ -347,7 +346,8 @@ class _VideoLibraryState extends State<VideoLibrary> {
   void expandPlayer(bool value) => setState(() => fullscreen = value);
 
   Future<void> edit([Chat? old]) async {
-    if (loading) return;
+    if (loading || changingFolder) return;
+    if (folder.isEmpty && old == null) return createFolder();
     final chat = await panel<Chat>(
       context,
       old == null ? 'Новый чат' : 'Редактировать чат',
@@ -398,18 +398,19 @@ class _VideoLibraryState extends State<VideoLibrary> {
   }
 
   Future<void> createFolder() async {
+    if (changingFolder) return;
     final name = await editName(context, 'Новая папка', '', 'Создать папку');
     if (name == null || !mounted) return;
     setState(() {
       folders.add(name);
       folder = name;
     });
-    prefs.setStringList('folders', folders.toList());
+    saveFolders();
     navigate(chat: desktop ? visibleChats('').firstOrNull : null);
   }
 
   Future<void> reorderFolders(int from, int to) async {
-    if (from == to) return;
+    if (from == to || changingFolder) return;
     final names = folders.toList();
     names.insert(to, names.removeAt(from));
     setState(() {
@@ -417,17 +418,83 @@ class _VideoLibraryState extends State<VideoLibrary> {
         ..clear()
         ..addAll(names);
     });
+    await saveFolders();
+  }
+
+  Future<void> saveFolders() async {
     try {
-      if (await prefs.setStringList('folders', names)) return;
+      if (await prefs.setStringList('folders', folders.toList())) return;
     } catch (_) {
       // The order still applies for this session.
     }
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Не удалось сохранить порядок папок на устройстве.'),
+          content: Text('Не удалось сохранить список папок на устройстве.'),
         ),
       );
+    }
+  }
+
+  bool changingFolder = false;
+
+  Future<void> changeFolder(String name, {required bool remove}) async {
+    if (changingFolder || loading) return;
+    if (error != null) {
+      await load();
+      if (!mounted || error != null) return;
+    }
+    final count = chats.where((c) => c.folder == name).length;
+    final others = folders.where((f) => f != name).toList();
+    final target = remove
+        ? await _confirmFolderRemoval(context, name, count, others)
+        : await editName(context, 'Редактировать папку', name, 'Сохранить');
+    if (!mounted || target == null || target == name) return;
+    final messenger = ScaffoldMessenger.of(context);
+    if (!remove && folders.contains(target)) {
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Папка с таким названием уже есть.')),
+      );
+      return;
+    }
+    setState(() => changingFolder = true);
+    try {
+      if (count > 0) await api.moveFolder(name, target, count);
+      if (!mounted) return;
+      setState(() {
+        final next = [
+          for (final f in folders)
+            if (f != name) f else if (!remove) target,
+        ];
+        folders
+          ..clear()
+          ..addAll(next);
+        if (folder == name) {
+          folder = target.isEmpty ? (folders.firstOrNull ?? '') : target;
+        }
+        chats = [
+          for (final c in chats)
+            c.folder == name ? Chat(c.id, c.title, target) : c,
+        ];
+        if (selected?.folder == name) {
+          selected = chats.firstWhere((c) => c.id == selected!.id);
+        }
+      });
+      await saveFolders();
+    } catch (e) {
+      if (!mounted) return;
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            e is LibraryError
+                ? e.message
+                : 'Не удалось подтвердить перенос. Проверьте подключение и список чатов.',
+          ),
+        ),
+      );
+      await load();
+    } finally {
+      if (mounted) setState(() => changingFolder = false);
     }
   }
 
@@ -449,36 +516,33 @@ class _VideoLibraryState extends State<VideoLibrary> {
             ),
           ],
         ),
+        if (changingFolder || loading) const LinearProgressIndicator(),
+        if (error != null)
+          ListTile(
+            title: Text(error!),
+            trailing: IconButton(
+              tooltip: 'Обновить список',
+              onPressed: load,
+              icon: const Icon(LucideIcons.refreshCw),
+            ),
+          ),
         Expanded(
-          child: ReorderableListView.builder(
-            buildDefaultDragHandles: false,
-            itemCount: names.length,
-            onReorderItem: reorderFolders,
-            itemBuilder: (context, index) {
-              final name = names[index];
-              return ListTile(
-                key: ValueKey(name),
-                contentPadding: const EdgeInsets.only(left: 4, right: 20),
-                horizontalTitleGap: 4,
-                leading: ReorderableDragStartListener(
-                  index: index,
-                  child: SizedBox.square(
-                    dimension: 48,
-                    child: Icon(
-                      LucideIcons.gripVertical,
-                      size: 19,
-                      semanticLabel: 'Переместить: $name',
-                    ),
-                  ),
-                ),
-                title: Text(name, style: const TextStyle(fontSize: 14)),
-                trailing: const Icon(LucideIcons.chevronRight, size: 16),
-                onTap: () {
-                  folder = name;
-                  navigate();
-                },
-              );
-            },
+          child: SlidableAutoCloseBehavior(
+            child: ReorderableListView.builder(
+              buildDefaultDragHandles: false,
+              itemCount: names.length,
+              onReorderItem: reorderFolders,
+              itemBuilder: (context, index) {
+                final name = names[index];
+                return _FolderRow(
+                  name,
+                  index,
+                  () => changeFolder(name, remove: false),
+                  () => changeFolder(name, remove: true),
+                  key: ValueKey(name),
+                );
+              },
+            ),
           ),
         ),
       ],

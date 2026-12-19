@@ -9,7 +9,7 @@ Connect through Tailscale as the owner. On a new installation tap “Подкл�
 the saved origin. To change it, open “Настройки” → “Участники и доступ” →
 “Подключение”. Update checks live under “О приложении и обновления”.
 
-The chat client requires API v0.1.4 or later. Open an existing chat or choose
+The chat client requires API v0.1.5 or later. Open an existing chat or choose
 “Создать чат” in the active folder. Videos from v0.1.5 appear under “Медиатека”.
 Choose “Добавить” → “Добавить запись”, select one MP4, MP3, M4A or WAV file up to 1 GiB, enter a title
 and optional description, tap “Сохранить” and keep the app open.
@@ -37,7 +37,8 @@ Open “Фрагменты” and tap “+”. Move each handle independently or
 selection or “Сдвинуть” to keep its length. Enter precise times as M:SS or
 H:MM:SS with optional fractional seconds. “Просмотр” plays the selected
 interval. Name it and save, or close and choose whether to discard the draft.
-Tap a saved interval to play it. The pencil edits the same entry.
+Tap a saved interval to play it. The “⋯” menu opens sharing, editing and
+removal. Confirming removal clears only the interval on this device.
 On Android 8.1+ the client caches a cover and an eight-frame strip locally.
 Older uploads and cache misses use a fresh signed URL to read byte ranges
 directly from S3, up to 48 requests of 256 KiB per image. The time controls
@@ -45,7 +46,11 @@ remain available if the device cannot decode frames or the network fails.
 
 Swipe a chat left to edit or remove it. Removing a chat moves its materials to
 the default chat. Long press to pin it, reorder it or change its photo.
-Drag the left grip in “Настройки → Папки” to reorder tabs. The first tab
+In “Настройки → Папки”, drag the left grip to reorder tabs. Swipe left or
+use “⋯” to rename or remove a folder. To remove a populated folder, first
+choose another folder. API 0.1.5 moves the chats together without changing
+their IDs. A changed chat count cancels the transfer. Empty tabs stay local,
+so another device may retain an empty tab until it is removed there. The first tab
 opens on restart. Chat names, folder assignments, posts and media metadata live on the server.
 Empty folders, tab order, chat order, pins, profile name, photos, theme,
 annotations and playback progress are device-local.
@@ -66,6 +71,13 @@ This release has no multipart upload, offline queue or cross-device progress.
 The pencil on a recording card edits its title and description through API 0.1.4.
 The video, annotations and saved position keep their original IDs. Use
 “Настройки → Профиль” to change the displayed name and profile image locally.
+
+Starting with 0.1.11, Android selects profile and chat photos as JPEG, PNG or
+WebP up to 20 MiB and 50 megapixels. The picker streams a temporary copy to
+private cache and sends only the path to Flutter. The client keeps the image
+descriptor alive through the first frame, creates a PNG up to 256 px on its
+longest side, then removes the temporary copy. Tap “Сохранить” to keep it.
+Cancelling or selecting an unreadable file keeps the previous selection.
 
 Saved fragments split the scrubber and named marks appear as yellow ticks.
 The list retains overlapping fragments even when only one can occupy that part

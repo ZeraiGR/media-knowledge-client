@@ -37,7 +37,7 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private var videoResult: MethodChannel.Result? = null
+    private var pickerResult: MethodChannel.Result? = null
     private var videoChannel: MethodChannel? = null
 
     override fun onPictureInPictureModeChanged(active: Boolean, config: Configuration) {
@@ -47,8 +47,11 @@ class MainActivity : FlutterActivity() {
 
     private companion object {
         const val PICK_VIDEO = 4381
+        const val PICK_AVATAR = 4382
+        const val MAX_AVATAR_BYTES = 20L * 1024 * 1024
         const val MAX_BYTES = 1L shl 30
         var cleaned = false
+        var avatarsCleaned = false
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -110,21 +113,24 @@ class MainActivity : FlutterActivity() {
                     }
                     result.success(null)
                 }
-                call.method != "pick" -> result.notImplemented()
-                videoResult != null -> result.error("busy", null, null)
+                call.method != "pick" && call.method != "pickAvatar" -> result.notImplemented()
+                pickerResult != null -> result.error("busy", null, null)
                 else -> {
-                    videoResult = result
+                    val avatar = call.method == "pickAvatar"
+                    pickerResult = result
                     try {
                         startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                             addCategory(Intent.CATEGORY_OPENABLE)
-                            type = "*/*"
-                            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf(
+                            type = if (avatar) "image/*" else "*/*"
+                            putExtra(Intent.EXTRA_MIME_TYPES, if (avatar) arrayOf(
+                                "image/jpeg", "image/png", "image/webp"
+                            ) else arrayOf(
                                 "video/mp4", "audio/mpeg", "audio/mp3", "audio/mp4",
                                 "audio/x-m4a", "audio/wav", "audio/x-wav"
                             ))
-                        }, PICK_VIDEO)
+                        }, if (avatar) PICK_AVATAR else PICK_VIDEO)
                     } catch (_: Exception) {
-                        videoResult = null
+                        pickerResult = null
                         result.error("unavailable", null, null)
                     }
                 }
@@ -146,26 +152,28 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        if (requestCode != PICK_VIDEO) {
+        if (requestCode != PICK_VIDEO && requestCode != PICK_AVATAR) {
             super.onActivityResult(requestCode, resultCode, data)
             return
         }
-        val result = videoResult ?: return
+        val result = pickerResult ?: return
         val uri = data?.data
         if (resultCode != Activity.RESULT_OK || uri == null) {
-            videoResult = null
+            pickerResult = null
             result.success(null)
             return
         }
-        thread(name = "video-picker") {
-            val picked = runCatching { copyVideo(uri) }
+        thread(name = "media-picker") {
+            val picked = runCatching {
+                if (requestCode == PICK_AVATAR) copyAvatar(uri) else copyVideo(uri)
+            }
             runOnUiThread {
-                videoResult = null
+                pickerResult = null
                 picked.fold(
                     onSuccess = { result.success(it) },
                     onFailure = {
                         val code = when (it) {
-                            is InvalidVideo -> "invalid"
+                            is InvalidSelection -> "invalid"
                             is StorageFull -> "space"
                             else -> "read"
                         }
@@ -176,13 +184,13 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private class InvalidVideo : IOException()
+    private class InvalidSelection : IOException()
     private class StorageFull : IOException()
 
     // Providers may return a pipe with no known size. Keep only one block in memory
     // and return metadata to Flutter, never the contents of the video.
     private fun copyVideo(uri: Uri): Map<String, String> {
-        if (uri.scheme != "content") throw InvalidVideo()
+        if (uri.scheme != "content") throw InvalidSelection()
         // The form still needs this file while the user edits the draft.
         // Keep it out of both evictable cache and device backups.
         val directory = File(noBackupFilesDir, "video-picks")
@@ -202,7 +210,7 @@ class MainActivity : FlutterActivity() {
                 val index = cursor.getColumnIndex(OpenableColumns.SIZE)
                 if (index >= 0 && !cursor.isNull(index)) {
                     val size = cursor.getLong(index)
-                    if (size > MAX_BYTES) throw InvalidVideo()
+                    if (size > MAX_BYTES) throw InvalidSelection()
                     if (size > directory.usableSpace) throw StorageFull()
                 }
             }
@@ -214,12 +222,37 @@ class MainActivity : FlutterActivity() {
                 "audio/mp3", "audio/mpeg" -> "mp3"
                 "audio/mp4", "audio/x-m4a" -> "m4a"
                 "audio/wav", "audio/x-wav" -> "wav"
-                else -> throw InvalidVideo()
+                else -> throw InvalidSelection()
             }
             name += ".$extension"
         }
         // The provider controls the display name. Never use it as a local path.
         val file = File.createTempFile("clip-", ".$extension", directory)
+        copySelection(uri, file, MAX_BYTES)
+        return mapOf("path" to file.absolutePath, "name" to name)
+    }
+
+    private fun copyAvatar(uri: Uri): String {
+        if (uri.scheme != "content") throw InvalidSelection()
+        // The provider may not know the length. Always enforce the limit while reading.
+        contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use {
+            val size = it.getColumnIndex(OpenableColumns.SIZE)
+            if (it.moveToFirst() && size >= 0 && !it.isNull(size) && it.getLong(size) > MAX_AVATAR_BYTES) {
+                throw InvalidSelection()
+            }
+        }
+        val directory = File(cacheDir, "avatar-picks")
+        if (!directory.isDirectory && !directory.mkdirs()) throw StorageFull()
+        if (!avatarsCleaned) {
+            directory.listFiles()?.forEach { it.delete() }
+            avatarsCleaned = true
+        }
+        val file = File.createTempFile("avatar-", ".tmp", directory)
+        copySelection(uri, file, MAX_AVATAR_BYTES)
+        return file.absolutePath
+    }
+
+    private fun copySelection(uri: Uri, file: File, limit: Long) {
         try {
             val input = contentResolver.openInputStream(uri) ?: throw IOException()
             input.use {
@@ -230,13 +263,12 @@ class MainActivity : FlutterActivity() {
                         val count = input.read(block)
                         if (count < 0) break
                         total += count
-                        if (total > MAX_BYTES) throw InvalidVideo()
+                        if (total > limit) throw InvalidSelection()
                         output.write(block, 0, count)
                     }
-                    if (total == 0L) throw InvalidVideo()
+                    if (total == 0L) throw InvalidSelection()
                 }
             }
-            return mapOf("path" to file.absolutePath, "name" to name)
         } catch (e: Exception) {
             file.delete()
             throw e
