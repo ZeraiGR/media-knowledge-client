@@ -112,6 +112,38 @@ void main() {
     expect(find.text('$action?'), findsOneWidget);
   }
 
+  testWidgets(
+    'Only user chats are shown and removed content stays accessible',
+    (t) async {
+      rooms = [
+        room,
+        {...home, 'title': 'Скрытый', 'folder': 'Служебное'},
+      ];
+      await start(t);
+      expect(find.text('Служебное'), findsNothing);
+      await t.enterText(find.byType(TextField).first, 'скрытый');
+      await t.pumpAndSettle();
+      expect(find.text('Скрытый'), findsNothing);
+      await t.enterText(find.byType(TextField).first, '');
+      await t.pumpAndSettle();
+      await tap(t, find.text('Курс'));
+      await menu(t, 'Меню чата', 'Удалить чат');
+      expect(find.textContaining('Скрытый'), findsNothing);
+      await tap(t, find.text('Удалить чат'));
+      await tap(t, find.text('Настройки'));
+      await tap(t, find.text('Материалы без чата'));
+      expect(find.text('Итоги'), findsOneWidget);
+      expect(find.text('Звук'), findsOneWidget);
+      expect(find.byTooltip('Меню чата'), findsNothing);
+      expect(find.text('Добавить'), findsNothing);
+      entries = [];
+      await t.pump(const Duration(seconds: 8));
+      await t.pumpAndSettle();
+      expect(find.text('Материалы без чата'), findsNothing);
+      expect(find.text('Создать чат'), findsOneWidget);
+    },
+  );
+
   Future<void> tick(WidgetTester t) async {
     await t.pump(const Duration(seconds: 8));
     await t.pumpAndSettle();
@@ -163,9 +195,9 @@ void main() {
       await menu(t, 'Меню чата', 'Удалить чат');
       await tap(t, find.text('Удалить чат'));
       expect(find.text('Курс'), findsNothing);
-      await tap(t, find.text('Медиатека'));
-      await tap(t, find.byTooltip('Меню чата'));
-      expect(find.text('Удалить чат'), findsNothing);
+      expect(find.text('Медиатека'), findsNothing);
+      await tap(t, find.text('Настройки'));
+      expect(find.text('Материалы без чата'), findsNothing);
     },
   );
 
@@ -201,7 +233,8 @@ void main() {
       t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await t.pumpAndSettle();
-      expect(find.text('Медиатека'), findsOneWidget);
+      expect(find.text('Медиатека'), findsNothing);
+      expect(find.text('Создать чат'), findsOneWidget);
       expect(find.text('Итоги недели'), findsNothing);
       expect(writes, isEmpty);
     },

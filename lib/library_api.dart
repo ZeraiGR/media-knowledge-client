@@ -134,6 +134,10 @@ class LibraryApi {
             'Сократите текст поста. Размер запроса превышает 64 КиБ.',
           );
         }
+      } else if (path.endsWith('/annotations')) {
+        if (req.bodyBytes.length > 1 << 20) {
+          throw const LibraryError('Размер разметки превышает 1 МиБ.');
+        }
       } else if (path.endsWith('/complete')) {
         if (req.bodyBytes.length > 1 << 20) {
           throw const LibraryError('Список частей файла слишком большой.');
@@ -164,6 +168,13 @@ class LibraryApi {
       throw const LibraryError(
         'Запись недоступна или сервер ещё не поддерживает редактирование.',
       );
+    }
+    if (res.statusCode == 409 &&
+        (path.endsWith('/position') || path.endsWith('/annotations'))) {
+      return {
+        ...jsonDecode(utf8.decode(body)) as Map<String, dynamic>,
+        'conflict': true,
+      };
     }
     if (res.statusCode == 409 && path == 'chats/move-folder') {
       throw const LibraryError(
@@ -280,6 +291,16 @@ class LibraryApi {
     }
     return result;
   }
+
+  Future<Map<String, dynamic>> study(
+    String id,
+    String field, [
+    Map<String, Object>? data,
+  ]) async => await _request(
+    data == null ? 'GET' : 'POST',
+    'videos/$id/$field',
+    data,
+  ).timeout(const Duration(seconds: 4));
 
   Future<String> playback(String id) async {
     final data = await _request('GET', 'videos/$id/play');

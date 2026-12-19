@@ -5,6 +5,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 typedef Annotation = Map<String, dynamic>;
 
 List<Annotation> annotations(SharedPreferences prefs, String id) {
+  final synced = prefs.getString('study.notes.$id');
+  if (synced != null) {
+    return List<Annotation>.from(jsonDecode(synced)['items'] as List);
+  }
   final rows = <Annotation>[];
   for (final raw
       in prefs.getStringList('video.annotations.$id') ?? const <String>[]) {

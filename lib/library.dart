@@ -15,6 +15,7 @@ import 'record_form.dart';
 import 'posts.dart';
 import 'record_links.dart';
 import 's3_player.dart';
+import 'study_sync.dart';
 import 'video_previews.dart';
 
 part 'desktop_library.dart';
@@ -45,6 +46,34 @@ class VideoLibrary extends StatefulWidget {
 class _VideoLibraryState extends State<VideoLibrary>
     with WidgetsBindingObserver {
   late final api = LibraryApi(widget.origin, widget.client);
+  final _studies = <String, StudySync>{};
+  StudySync study(VideoEntry item) => _studies.putIfAbsent(
+    item.id,
+    () => StudySync(api, prefs, item.id, item.format),
+  );
+
+  bool _syncingStudy = false;
+  Future<void> _retryStudy(List<VideoEntry> entries) async {
+    if (_syncingStudy) return;
+    _syncingStudy = true;
+    try {
+      for (final item in entries) {
+        if (!mounted) return;
+        if (item.isPost) continue;
+        final key = 'video.positionMs.${item.id}.${item.format}';
+        if (_studies.containsKey(item.id) ||
+            prefs.containsKey(key) ||
+            prefs.containsKey('study.$key') ||
+            prefs.containsKey('video.annotations.${item.id}') ||
+            prefs.containsKey('study.notes.${item.id}')) {
+          await study(item).refresh();
+        }
+      }
+    } finally {
+      _syncingStudy = false;
+    }
+  }
+
   SharedPreferences get prefs => widget.prefs;
   late final folders =
       (prefs.getStringList('folders') ?? ['Обучение', 'Работа', 'Личное'])
@@ -55,6 +84,11 @@ class _VideoLibraryState extends State<VideoLibrary>
   List<VideoEntry> videos = [];
   late String folder;
   VideoLibrary get config => widget;
+  static const unfiled = Chat('library', 'Материалы без чата', '');
+  bool get hasUnfiled => videos.any((v) => v.chatId == unfiled.id);
+  bool get showingUnfiled => selected == unfiled;
+  Iterable<Chat> get userChats => chats.where((c) => c.id != unfiled.id);
+
   bool get desktop => isDesktopPlatform(defaultTargetPlatform);
   final searchFocus = FocusNode();
   VideoEntry? watching;
@@ -278,6 +312,7 @@ class _VideoLibraryState extends State<VideoLibrary>
       if (!mounted || revision != _revision || (silent && changingFolder)) {
         return;
       }
+      unawaited(_retryStudy(entries));
       if (silent &&
           error == null &&
           listEquals(
@@ -294,10 +329,15 @@ class _VideoLibraryState extends State<VideoLibrary>
         error = null;
         chats = rooms;
         videos = entries;
-        folders.addAll(chats.map((c) => c.folder));
+        folders.addAll(userChats.map((c) => c.folder));
         if (folder.isEmpty) folder = folders.firstOrNull ?? '';
-        if (selected != null) {
-          selected = chats.where((c) => c.id == selected!.id).firstOrNull;
+        if (showingUnfiled) {
+          if (!hasUnfiled) {
+            selected = null;
+            search.clear();
+          }
+        } else if (selected != null) {
+          selected = userChats.where((c) => c.id == selected!.id).firstOrNull;
           if (selected == null) {
             search.clear();
           } else {
@@ -509,11 +549,9 @@ class _VideoLibraryState extends State<VideoLibrary>
 
   Future<void> remove(Chat chat) async {
     if (chat.id == 'library') return;
-    final destination = chats.where((c) => c.id == 'library').firstOrNull;
-    if (destination == null) return;
     if (!await confirmRemoval(
       'Удалить чат?',
-      'Записи и посты из «${chat.title}» перейдут в «${destination.title}».',
+      'Записи и посты из «${chat.title}» сохранятся в разделе «Настройки → Материалы без чата».',
       'Удалить чат',
     )) {
       return;
@@ -527,7 +565,7 @@ class _VideoLibraryState extends State<VideoLibrary>
               item.id,
               item.title,
               item.bytes,
-              chatId: destination.id,
+              chatId: unfiled.id,
               description: item.description,
               format: item.format,
             )
@@ -548,6 +586,10 @@ class _VideoLibraryState extends State<VideoLibrary>
   void forgetMaterials(List<VideoEntry> items) {
     final ids = items.map((item) => item.id).toSet();
     videos.removeWhere((item) => ids.contains(item.id));
+    if (showingUnfiled && !hasUnfiled) {
+      selected = desktop ? visibleChats('').firstOrNull : null;
+      search.clear();
+    }
     if (ids.contains(watching?.id)) {
       watching = null;
       fullscreen = false;
@@ -648,7 +690,7 @@ class _VideoLibraryState extends State<VideoLibrary>
       await load();
       if (!mounted || error != null) return;
     }
-    final count = chats.where((c) => c.folder == name).length;
+    final count = userChats.where((c) => c.folder == name).length;
     final others = folders.where((f) => f != name).toList();
     final target = remove
         ? await _confirmFolderRemoval(context, name, count, others)
@@ -664,7 +706,11 @@ class _VideoLibraryState extends State<VideoLibrary>
     _revision++;
     setState(() => changingFolder = true);
     try {
-      if (count > 0) await api.moveFolder(name, target, count);
+      if (count > 0) {
+        // API 0.1.6 validates the full folder, including its hidden row.
+        final serverCount = chats.where((c) => c.folder == name).length;
+        await api.moveFolder(name, target, serverCount);
+      }
       if (!mounted) return;
       setState(() {
         final next = [
@@ -909,6 +955,7 @@ class _VideoLibraryState extends State<VideoLibrary>
       context,
       MaterialPageRoute(
         builder: (_) => S3Player(
+          study: study(item),
           videoId: item.id,
           format: item.format,
           editRecording: () => editEntry(item),
@@ -973,7 +1020,7 @@ class _VideoLibraryState extends State<VideoLibrary>
           onSettings: () => navigate(chat: selected, preferences: true),
           inSettings: settings,
           update: widget.updateAvailable,
-          middle: settings
+          middle: settings || showingUnfiled
               ? null
               : chat == null
               ? NavAction(LucideIcons.messageSquarePlus, 'Создать чат', edit)
@@ -1046,6 +1093,12 @@ class _VideoLibraryState extends State<VideoLibrary>
           leading: profilePhoto == null ? null : portrait(15),
         ),
         Preference(LucideIcons.link, 'Открыть по ссылке', pasteLink),
+        if (hasUnfiled)
+          Preference(
+            LucideIcons.archive,
+            unfiled.title,
+            () => navigate(chat: unfiled),
+          ),
         Preference(
           LucideIcons.folder,
           'Папки',
@@ -1131,7 +1184,9 @@ class _VideoLibraryState extends State<VideoLibrary>
           minWidth: 36,
           minHeight: 36,
         ),
-        hintText: inRoom ? 'Найти в этой теме…' : 'Поиск чатов',
+        hintText: inRoom
+            ? (showingUnfiled ? 'Поиск материалов' : 'Найти в этой теме…')
+            : 'Поиск чатов',
         hintStyle: TextStyle(color: colors.onSurface.withValues(alpha: .42)),
         suffixIconConstraints: const BoxConstraints(maxHeight: 34),
         suffixIcon: search.text.isEmpty
@@ -1147,7 +1202,7 @@ class _VideoLibraryState extends State<VideoLibrary>
   }
 
   List<Chat> visibleChats(String query) {
-    final visible = chats
+    final visible = userChats
         .where(
           (c) => query.isEmpty
               ? c.folder == folder
@@ -1458,14 +1513,18 @@ class _VideoLibraryState extends State<VideoLibrary>
                 children: [
                   IconButton(
                     tooltip: 'Поделиться записью',
-                    onPressed: () => showSharing(
-                      context,
-                      id: e.id,
-                      format: e.format,
-                      title: e.title,
-                      prefs: prefs,
-                      playback: () => api.playback(e.id),
-                    ),
+                    onPressed: () async {
+                      if (!e.isPost) await study(e).forSharing();
+                      if (!mounted) return;
+                      await showSharing(
+                        context,
+                        id: e.id,
+                        format: e.format,
+                        title: e.title,
+                        prefs: prefs,
+                        playback: () => api.playback(e.id),
+                      );
+                    },
                     icon: const Icon(LucideIcons.share2, size: 16),
                   ),
                   IconButton(
@@ -1560,7 +1619,10 @@ class _VideoLibraryState extends State<VideoLibrary>
                 icon: const Icon(LucideIcons.arrowLeft, size: 18),
               ),
               const SizedBox(width: 8),
-              Avatar(chat, size: 32),
+              if (showingUnfiled)
+                const Icon(LucideIcons.archive)
+              else
+                Avatar(chat, size: 32),
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
@@ -1572,7 +1634,7 @@ class _VideoLibraryState extends State<VideoLibrary>
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
-              chatMenu(chat),
+              if (!showingUnfiled) chatMenu(chat),
             ],
           ),
         ),

@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'design.dart';
@@ -24,7 +25,9 @@ class RecordNotes extends StatefulWidget {
     required this.onChanged,
     required this.share,
     this.onEdit,
+    this.saveNotes,
   });
+  final Future<void> Function(List<Annotation>)? saveNotes;
   final String id, title;
   final int duration;
   final int? initialTab;
@@ -46,7 +49,14 @@ class _RecordNotesState extends State<RecordNotes> {
   late int tab = tabs.visible.contains(widget.initialTab)
       ? widget.initialTab!
       : tabs.visible.first;
-  late final items = annotations(widget.prefs, widget.id);
+  late List<Annotation> items = annotations(widget.prefs, widget.id);
+
+  @override
+  void didUpdateWidget(RecordNotes oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.saveNotes != null) items = annotations(widget.prefs, widget.id);
+  }
+
   final scroll = ScrollController();
   final tabKeys = List.generate(tabNames.length, (_) => GlobalKey());
   String get key => 'video.annotations.${widget.id}';
@@ -93,19 +103,18 @@ class _RecordNotesState extends State<RecordNotes> {
   Future<void> persist(List<Annotation> next) async {
     next.sort((a, b) => (a['ms'] as int).compareTo(b['ms']));
     try {
-      if (await widget.prefs.setStringList(
+      if (widget.saveNotes case final save?) {
+        await save(next);
+      } else if (!await widget.prefs.setStringList(
         key,
         next.map(jsonEncode).toList(),
       )) {
-        if (!mounted) return;
-        setState(() {
-          items
-            ..clear()
-            ..addAll(next);
-        });
-        widget.onChanged();
-        return;
+        throw StateError('Write failed');
       }
+      if (!mounted) return;
+      setState(() => items = annotations(widget.prefs, widget.id));
+      widget.onChanged();
+      return;
     } catch (_) {}
     failure('Не удалось сохранить изменения.');
   }
@@ -115,7 +124,16 @@ class _RecordNotesState extends State<RecordNotes> {
         ? await widget.editClip(original)
         : await editText(original);
     if (mounted && entry != null) {
-      await persist([...items.where((e) => e != original), entry]);
+      final next = annotations(widget.prefs, widget.id);
+      final index = original == null
+          ? -1
+          : next.indexWhere((e) => mapEquals(e, original));
+      if (index >= 0) {
+        final id = next.removeAt(index)['id'];
+        if (id != null) entry['id'] = id;
+      }
+      // An incoming edit during the sheet must not be overwritten.
+      await persist([...next, entry]);
     }
   }
 
@@ -202,7 +220,12 @@ class _RecordNotesState extends State<RecordNotes> {
       ),
       bottom: true,
     );
-    if (ok == true && mounted) await persist([...items]..remove(item));
+    if (ok == true && mounted) {
+      final next = annotations(widget.prefs, widget.id);
+      final index = next.indexWhere((e) => mapEquals(e, item));
+      if (index < 0) return failure('Запись изменилась. Проверьте её ещё раз.');
+      await persist(next..removeAt(index));
+    }
   }
 
   Future<void> subtitles() async {

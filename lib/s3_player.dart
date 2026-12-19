@@ -9,6 +9,7 @@ import 'package:video_player/video_player.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'design.dart';
 import 'record_notes.dart';
+import 'study_sync.dart';
 import 'record_timeline.dart';
 import 'record_links.dart';
 import 'fragment_editor.dart';
@@ -65,6 +66,7 @@ class S3Player extends StatefulWidget {
   const S3Player({
     super.key,
     this.requestLink,
+    this.study,
     this.editRecording,
     this.videoId,
     this.format = 'mp4',
@@ -74,6 +76,7 @@ class S3Player extends StatefulWidget {
     this.onSettings,
     this.title = 'Тестовая запись',
   });
+  final StudySync? study;
   final Future<String> Function()? requestLink;
   final String? videoId;
   final String format;
@@ -138,6 +141,11 @@ class _S3PlayerState extends State<S3Player>
   }
 
   RecordTimeline? _timeline;
+  void _studyChanged() {
+    if (!mounted || _loading || _player == null || _prefs == null) return;
+    setState(_reloadTimeline);
+  }
+
   void _reloadTimeline() {
     if (widget.videoId == null) return;
     _timeline = RecordTimeline(
@@ -179,6 +187,7 @@ class _S3PlayerState extends State<S3Player>
         });
       });
     }
+    widget.study?.addListener(_studyChanged);
     if (widget.requestLink != null) _open();
   }
 
@@ -205,6 +214,9 @@ class _S3PlayerState extends State<S3Player>
     try {
       await _releasePlayer();
       if (!mounted) return;
+      final studyReady = _key == null
+          ? widget.study?.refresh(open: true)
+          : null;
       final request = widget.requestLink;
       final input = request == null
           ? _input.text
@@ -230,11 +242,15 @@ class _S3PlayerState extends State<S3Player>
       if (!mounted) return;
       final player = _player = VideoPlayerController.networkUrl(uri);
       await player.initialize().timeout(const Duration(seconds: 25));
+      await studyReady;
       if (!mounted) return;
       _reloadTimeline();
       if (_key != key) {
         _key = key;
-        _position = resumePoint(_prefs!.getInt(key), player.value.duration);
+        _position = resumePoint(
+          widget.study?.position ?? _prefs!.getInt(key),
+          player.value.duration,
+        );
         _lastMs = _position.inMilliseconds;
         _wantsPlay = _position == Duration.zero;
       }
@@ -344,7 +360,13 @@ class _S3PlayerState extends State<S3Player>
     _lastMs = ms;
     bool ok;
     try {
-      ok = await _prefs!.setInt(_key!, ms);
+      final study = widget.study;
+      if (study == null) {
+        ok = await _prefs!.setInt(_key!, ms);
+      } else {
+        await study.savePosition(ms);
+        ok = true;
+      }
     } catch (_) {
       ok = false;
     }
@@ -569,6 +591,7 @@ class _S3PlayerState extends State<S3Player>
   @override
   void dispose() {
     _hideControls?.cancel();
+    widget.study?.removeListener(_studyChanged);
     playbackRoutes.unsubscribe(this);
     _focus.dispose();
     if (docked || (Platform.isAndroid && widget.videoId != null)) {
@@ -813,10 +836,21 @@ class _S3PlayerState extends State<S3Player>
               ),
             ),
             if (_saveFailed)
-              const Text('Не удалось сохранить позицию просмотра.'),
+              const Text('Не удалось сохранить позицию просмотра.')
+            else if (widget.study?.positionConflict == true)
+              const Text(
+                'Позиция изменена на другом устройстве. Откройте запись заново.',
+              )
+            else if (widget.study?.notesTooLarge == true)
+              const Text(
+                'Разметка сохранена только здесь. Сократите её до 1 МиБ для синхронизации.',
+              )
+            else if (widget.study?.pending == true)
+              const Text('Сохранено на устройстве. Ожидается синхронизация.'),
             Expanded(
               flex: 6,
               child: RecordNotes(
+                saveNotes: widget.study?.saveNotes,
                 id: widget.videoId!,
                 title: _title,
                 prefs: _prefs!,

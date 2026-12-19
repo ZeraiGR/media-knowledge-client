@@ -141,7 +141,7 @@ void main() {
         await tester.pumpAndSettle();
       }
 
-      expect(find.text('Медиатека'), findsOneWidget);
+      expect(find.text('Медиатека'), findsNothing);
       expect(find.text('Адрес сервера'), findsNothing);
       await tap('Настройки');
       expect(find.text('Адрес сервера'), findsNothing);

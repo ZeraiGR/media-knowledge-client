@@ -98,22 +98,41 @@ void main() {
       final url =
           'https://storage.yandexcloud.net/example/videos/$videoId.mp4?X-Amz-Signature=$signature';
       SharedPreferences.setMockInitialValues({
-        'video.positionMs.$videoId.mp4': 89000,
+        'video.positionMs.$videoId.mp4': 110000,
       });
       final prefs = await SharedPreferences.getInstance();
+      int? sentMs;
       http.Response json(Object v) =>
           http.Response.bytes(utf8.encode(jsonEncode(v)), 200);
       final client = MockClient((req) async {
         if (req.url.path.endsWith('/chats')) {
           return json([
-            {'id': 'library', 'title': 'Курс фотографии', 'folder': 'Обучение'},
+            {'id': 'photo', 'title': 'Курс фотографии', 'folder': 'Обучение'},
             {'id': 'other', 'title': 'Звук и ритм', 'folder': 'Обучение'},
           ]);
+        }
+        if (req.url.path.endsWith('/position')) {
+          if (req.method == 'GET') {
+            return json({'version': 2, 'ms': 89000, 'op': 'a' * 32});
+          }
+          final body = jsonDecode(utf8.decode(req.bodyBytes));
+          if (body['version'] == 0) {
+            return http.Response(
+              jsonEncode({'version': 2, 'ms': 89000, 'op': 'a' * 32}),
+              409,
+            );
+          }
+          sentMs = body['ms'];
+          return json({...body as Map, 'version': body['version'] + 1});
+        }
+        if (req.url.path.endsWith('/annotations')) {
+          return json({'version': 0, 'items': []});
         }
         if (req.url.path.endsWith('/videos')) {
           return json([
             {
               'id': videoId,
+              'chatId': 'photo',
               'title': 'Мягкий и жёсткий свет',
               'description': 'Урок о свете',
               'bytes': 123,
@@ -161,7 +180,7 @@ void main() {
         const Duration(milliseconds: 600),
       );
       await tester.pumpAndSettle();
-      expect(prefs.getStringList('chatOrder'), ['other', 'library']);
+      expect(prefs.getStringList('chatOrder'), ['other', 'photo']);
       await tester.tap(find.text('Звук и ритм'));
       await tester.pumpAndSettle();
       expect(find.text('В этом чате пока нет записей'), findsOneWidget);
@@ -182,6 +201,7 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
       await tester.pumpAndSettle();
       expect(player.position, const Duration(seconds: 99));
+      expect(sentMs, 99000);
       await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
       await tester.pumpAndSettle();
       expect(width(), 1440);

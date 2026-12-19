@@ -77,13 +77,13 @@ void main() {
       addTearDown(tester.view.reset);
       SharedPreferences.setMockInitialValues({});
       final prefs = await SharedPreferences.getInstance();
-      var post = {'id': id, 'chatId': 'library'};
+      var post = {'id': id, 'chatId': 'course'};
       final client = MockClient((req) async {
         expect(req.headers['X-Media-Knowledge'], '1');
         final path = req.url.path;
         if (path.endsWith('/chats')) {
           return json([
-            {'id': 'library', 'title': 'Курс', 'folder': 'Обучение'},
+            {'id': 'course', 'title': 'Курс', 'folder': 'Обучение'},
           ]);
         }
         if (path.endsWith('/videos')) {

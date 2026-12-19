@@ -7,6 +7,7 @@ import 'package:video_player/video_player.dart';
 import 'design.dart';
 import 'fragment_editor.dart';
 import 'record_timeline.dart';
+import 'study_sync.dart';
 import 's3_player.dart' show storageUri;
 
 final playbackRoutes = RouteObserver<PageRoute<dynamic>>();
@@ -74,7 +75,8 @@ Future<void> showSharing(
   Annotation? fragment,
 }) async {
   final clips = annotations(prefs, id).where((e) => e['tab'] == 2).toList();
-  final point = position ?? prefs.getInt('video.positionMs.$id.$format') ?? 0;
+  final point =
+      position ?? savedPosition(prefs, 'video.positionMs.$id.$format') ?? 0;
   var choice = fragment == null
       ? 0
       : clips.indexWhere(

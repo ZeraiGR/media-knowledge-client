@@ -32,7 +32,7 @@ class _DesktopLibrary extends StatelessWidget {
           : {
               shortcut(LogicalKeyboardKey.keyN): library.edit,
               shortcut(LogicalKeyboardKey.keyR): library.load,
-              if (chat != null && !library.plan)
+              if (chat != null && !library.showingUnfiled && !library.plan)
                 shortcut(LogicalKeyboardKey.keyO): library.add,
               if (chat != null || library.plan)
                 shortcut(LogicalKeyboardKey.keyF): () {
@@ -133,6 +133,7 @@ class _DesktopLibrary extends StatelessWidget {
                     fullscreen: library.fullscreen,
                     child: S3Player(
                       key: ValueKey(open.id),
+                      study: library.study(open),
                       title: open.title,
                       videoId: open.id,
                       format: open.format,
@@ -489,6 +490,8 @@ class _DesktopLibrary extends StatelessWidget {
               const SizedBox(width: 20),
               if (chat == null)
                 const Icon(LucideIcons.listOrdered)
+              else if (library.showingUnfiled)
+                const Icon(LucideIcons.archive)
               else
                 Avatar(chat, size: 32),
               const SizedBox(width: 10),
@@ -507,7 +510,8 @@ class _DesktopLibrary extends StatelessWidget {
                 onPressed: library.loading ? null : library.load,
                 icon: const Icon(LucideIcons.refreshCw, size: 16),
               ),
-              if (chat != null) library.chatMenu(chat),
+              if (chat != null && !library.showingUnfiled)
+                library.chatMenu(chat),
               const SizedBox(width: 16),
             ],
           ),
@@ -582,7 +586,7 @@ class _DesktopLibrary extends StatelessWidget {
                   ),
           ),
         ),
-        if (chat != null) ...[
+        if (chat != null && !library.showingUnfiled) ...[
           const Divider(),
           SizedBox(
             height: 75,

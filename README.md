@@ -10,7 +10,7 @@ the saved origin. To change it, open “Настройки” → “Участ�
 “Подключение”. Update checks live under “О приложении и обновления”.
 
 The chat client requires API v0.1.5 or later. Open an existing chat or choose
-“Создать чат” in the active folder. Videos from v0.1.5 appear under “Медиатека”.
+“Создать чат” in the active folder. Legacy recordings are available in “Настройки → Материалы без чата”.
 Choose “Добавить” → “Добавить запись”, select one MP4, MP3, M4A or WAV file, enter a title
 and optional description, tap “Сохранить” and keep the app open.
 On Android the picker copies files in 64 KiB blocks to private storage excluded
@@ -48,15 +48,14 @@ directly from S3, up to 48 requests of 256 KiB per image. The time controls
 remain available if the device cannot decode frames or the network fails.
 
 Swipe a chat left to edit or remove it. Removing a chat moves its materials to
-the default chat. Long press to pin it, reorder it or change its photo.
+“Настройки → Материалы без чата”. Long press to pin it, reorder it or change its photo.
 In “Настройки → Папки”, drag the left grip to reorder tabs. Swipe left or
 use “⋯” to rename or remove a folder. To remove a populated folder, first
 choose another folder. API 0.1.5 moves the chats together without changing
 their IDs. A changed chat count cancels the transfer. Empty tabs stay local,
 so another device may retain an empty tab until it is removed there. The first tab
 opens on restart. Chat names, folder assignments, posts and media metadata live on the server.
-Empty folders, tab order, chat order, pins, profile name, photos, theme,
-annotations and playback progress are device-local.
+Empty folders, tab order, chat order, pins, profile name, photos and theme are device-local.
 The library is owner-only. Choose “Добавить” → “Написать пост” for a text
 post. The toolbar inserts Markdown with ++ for underline. Use the eye icon
 to preview it. Enter a title and body, then save. The API stores full posts
@@ -64,10 +63,24 @@ in PostgreSQL (64 KiB JSON limit). Open a card for the full text or use
 the pencil to edit. The private link is `mediaknowledge://post/{id}`.
 The app does not fetch remote images embedded in posts.
 
-The player resumes at the saved position and waits for Play. Progress belongs
-to this device. The client can request a fresh URL for the same video on a
+The player resumes at the saved position and waits for Play. The client
+can request a fresh URL for the same video on a
 stream error. Video compatibility depends on device codecs. Keep the original.
-This release has no multipart upload, offline queue or cross-device progress.
+## Playback and annotation sync (0.1.13)
+
+Use API 0.1.7 or later on the private network. The library imports saved
+positions, notes, markers and fragments for known recordings. The old local
+keys remain available for rollback. New edits are saved locally before sending.
+Pending writes retry after a successful library refresh, including on resume.
+The player checks the server before resuming playback. A conflicting position
+keeps the server value, even after a rewind. Reopen the recording to continue
+from that position. The player does not jump during playback.
+
+Each annotation has its own ID. Independent edits merge and simultaneous
+edits to the same entry keep both variants. Each recording has a 1 MiB JSON
+limit for its full annotation set. A connection is still needed for media
+streaming. Subtitles, the study plan and completion history stay device-local.
+Deploy the API first. Update the device with your preferred playback position first. Older devices have no shared revision, so the first imported position wins.
 
 ## Recording tools in 0.1.10
 
@@ -104,7 +117,7 @@ folder. Right-click a chat to pin it, change its photo or edit it. Drag unpinned
 rows to reorder them. Use the gear for settings and folder order. “В план”
 adds a recording to this Mac's queue. Drag the grip to change the order.
 Completing an item moves it to “Пройденные”, where you can queue it again.
-This does not delete the original or sync progress to other devices.
+This leaves the original intact. Plan completion is local to this Mac.
 
 Use ⌘N for a chat, ⌘O to attach a recording, ⌘F to search the current feed,
 ⌘R to refresh and ⌘, for settings. A recording opens on the right. Drag the
@@ -192,14 +205,15 @@ private links under Settings. Frame previews remain Android and macOS only.
 
 Secrets, private deployment addresses, owner media and local AI models stay outside Git.
 
-## Library changes in 0.1.12
+## Chat management
 
 Use the card's “⋯” to delete one recording or post. The chat header offers
 “Очистить чат” for all posts and confirmed recordings, including those outside
 the search filter. This requires the updated server. Clearing keeps the chat.
-“Удалить чат” moves its materials to the default library. That chat can be
-cleared but cannot be removed. Recording files stay in S3.
+“Удалить чат” keeps its materials under “Настройки → Материалы без чата”.
+This section appears only when it has content. The internal library chat is
+excluded from chat lists, search and folder counts. Recording files stay in S3.
 
 Clients check chat and material metadata every eight seconds while active
 and once upon resume. A failed background check keeps the last good list.
-Profile, playback positions, annotations and plan data remain device-local.
+Profile and plan data remain device-local.

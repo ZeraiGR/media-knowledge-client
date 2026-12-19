@@ -214,7 +214,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.getTopLeft(find.text('Обучение')).dx, closeTo(startX, 1));
       await tap(find.byTooltip('Удалить'));
-      expect(find.text('2 чата'), findsOneWidget);
+      expect(find.text('1 чат'), findsOneWidget);
       final confirm = find.widgetWithText(
         OutlinedButton,
         'Перенести и удалить папку',
@@ -253,7 +253,7 @@ void main() {
       expect(prefs.getStringList('folders'), ['Работа']);
       expect(prefs.getStringList('chatPins'), ['library']);
       expect(prefs.getStringList('chatOrder'), ['other', 'library']);
-      expect(find.text('Первый'), findsOneWidget);
+      expect(find.text('Первый'), findsNothing);
       expect(find.text('Второй'), findsOneWidget);
       expect(find.text('Обучение'), findsNothing);
       expect(find.text('Личное'), findsNothing);
@@ -270,7 +270,7 @@ void main() {
     final client = MockClient(
       (r) async => json([
         if (r.url.path.endsWith('/chats'))
-          {'id': 'library', 'title': 'Уроки', 'folder': 'Бачата'},
+          {'id': 'class', 'title': 'Уроки', 'folder': 'Бачата'},
       ]),
     );
     Future<void> start() async {
@@ -377,7 +377,9 @@ void main() {
       expect(find.textContaining('аккаунт владельца'), findsOneWidget);
       await tester.tap(find.byTooltip('Обновить список'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Медиатека'));
+      await tester.tap(find.text('Настройки'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Материалы без чата'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Лекция'));
       await tester.pumpAndSettle();
