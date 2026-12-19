@@ -507,6 +507,7 @@ class _DesktopLibrary extends StatelessWidget {
                 onPressed: library.loading ? null : library.load,
                 icon: const Icon(LucideIcons.refreshCw, size: 16),
               ),
+              if (chat != null) library.chatMenu(chat),
               const SizedBox(width: 16),
             ],
           ),

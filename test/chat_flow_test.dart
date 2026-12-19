@@ -6,17 +6,30 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:media_knowledge/main.dart';
+import 'package:media_knowledge/library_api.dart';
+import 'package:media_knowledge/record_form.dart';
 import 'package:media_knowledge/s3_player.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+class _LargeFile extends XFile {
+  _LargeFile() : super('Длинная запись.mp4');
+
+  @override
+  Future<int> length() async => 3 << 29;
+}
+
 class Picker extends FileSelectorPlatform {
+  Picker({this.large = false});
+  final bool large;
   @override
   Future<XFile?> openFile({
     List<XTypeGroup>? acceptedTypeGroups,
     String? initialDirectory,
     String? confirmButtonText,
-  }) async => XFile.fromData(Uint8List.fromList([7, 8, 9]), path: 'Урок.mp4');
+  }) async => large
+      ? _LargeFile()
+      : XFile.fromData(Uint8List.fromList([7, 8, 9]), path: 'Урок.mp4');
 }
 
 void main() {
@@ -36,6 +49,25 @@ void main() {
     FileSelectorPlatform.instance = Picker();
     addTearDown(() => FileSelectorPlatform.instance = old);
   });
+  testWidgets('Desktop accepts a 1.5 GiB recording before upload', (
+    tester,
+  ) async {
+    FileSelectorPlatform.instance = Picker(large: true);
+    final api = LibraryApi(
+      Uri.https('example.org'),
+      MockClient((_) async => throw StateError('unexpected network request')),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: RecordForm(api, const Chat('library', 'Медиатека', 'Обучение')),
+      ),
+    );
+    await tester.tap(find.text('Выбрать файл'));
+    await tester.pumpAndSettle();
+    expect(find.text('Длинная запись.mp4'), findsOneWidget);
+    expect(find.text('1,50 ГиБ'), findsOneWidget);
+    expect(find.textContaining('Выберите непустой файл'), findsNothing);
+  });
   testWidgets(
     'Open settings, create chat, attach, confirm and play its recording',
     (tester) async {
@@ -47,6 +79,7 @@ void main() {
           'https://storage.yandexcloud.net/example/videos/$id.mp4?X-Amz-Signature=${'d' * 64}';
       var puts = 0, completions = 0;
       var played = false;
+      Map<String, dynamic>? created;
       final calls = <String>[];
       http.Response json(Object v) =>
           http.Response.bytes(utf8.encode(jsonEncode(v)), 200);
@@ -57,15 +90,28 @@ void main() {
           if (request.method == 'GET') {
             return json([
               {'title': 'Медиатека', 'id': 'library', 'folder': 'Обучение'},
+              ?created,
             ]);
           }
-          return json({
+          created = {
             ...jsonDecode(utf8.decode(request.bodyBytes)) as Map,
             'id': 'new',
-          });
+          };
+          return json(created!);
         }
         if (request.url.path == '/api/v1/videos') {
-          if (request.method == 'GET') return json([]);
+          if (request.method == 'GET') {
+            return json([
+              if (completions >= 2)
+                {
+                  'id': id,
+                  'chatId': 'new',
+                  'title': 'Урок',
+                  'bytes': 3,
+                  'description': 'Первый урок',
+                },
+            ]);
+          }
           expect(jsonDecode(utf8.decode(request.bodyBytes)), {
             'title': 'Урок',
             'bytes': 3,
@@ -125,7 +171,10 @@ void main() {
       await tap('Урок');
       expect(played, isTrue);
       expect(tester.widget<S3Player>(find.byType(S3Player)).videoId, id);
-      expect(calls.where((path) => path.endsWith('/chats')), hasLength(2));
+      expect(
+        calls.where((path) => path.endsWith('/chats')).length,
+        greaterThanOrEqualTo(2),
+      );
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );

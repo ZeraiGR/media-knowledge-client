@@ -56,10 +56,13 @@ class _RecordFormState extends State<RecordForm> {
   bool busy = false;
   bool picking = false;
   double progress = 0;
-  VideoEntry? pending;
+  UploadedRecording? pending;
   String suggested = '';
   @override
   void dispose() {
+    if (!busy && pending != null && pending!.etags.isNotEmpty) {
+      unawaited(widget.api.abort(pending!.id));
+    }
     if (file case AndroidVideoFile temp) unawaited(temp.discard());
     title.dispose();
     description.dispose();
@@ -100,9 +103,7 @@ class _RecordFormState extends State<RecordForm> {
       if (selected == null || !mounted) return;
       final length = await selected.length();
       if (!mounted) return;
-      if (length <= 0 ||
-          length > 1 << 30 ||
-          mediaFormat(selected.name) == null) {
+      if (length <= 0 || mediaFormat(selected.name) == null) {
         setState(() => error = 'Выберите непустой файл. $fileHint.');
         return;
       }
@@ -172,7 +173,7 @@ class _RecordFormState extends State<RecordForm> {
       );
       if (!mounted) return;
       setState(() {});
-      await widget.api.complete(pending!.id);
+      await widget.api.complete(pending!.id, etags: pending!.etags);
       if (!pending!.isAudio) {
         await cacheCover(
           file!,
@@ -333,7 +334,9 @@ class _RecordFormState extends State<RecordForm> {
                                         ),
                                       ),
                                       Text(
-                                        size < 1048576
+                                        size >= 1 << 30
+                                            ? '${(size / (1 << 30)).toStringAsFixed(2).replaceFirst('.', ',')} ГиБ'
+                                            : size < 1048576
                                             ? '${(size / 1024).ceil()} КБ'
                                             : '${(size / 1048576).toStringAsFixed(1)} МБ',
                                         style: TextStyle(

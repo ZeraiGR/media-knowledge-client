@@ -11,7 +11,7 @@ the saved origin. To change it, open “Настройки” → “Участ�
 
 The chat client requires API v0.1.5 or later. Open an existing chat or choose
 “Создать чат” in the active folder. Videos from v0.1.5 appear under “Медиатека”.
-Choose “Добавить” → “Добавить запись”, select one MP4, MP3, M4A or WAV file up to 1 GiB, enter a title
+Choose “Добавить” → “Добавить запись”, select one MP4, MP3, M4A or WAV file, enter a title
 and optional description, tap “Сохранить” and keep the app open.
 On Android the picker copies files in 64 KiB blocks to private storage excluded
 from backup, so
@@ -19,7 +19,10 @@ leave enough free space for the file. Only its path and display name cross
 the Flutter channel. Replacing or removing the file or closing the editor
 clears the temporary copy. After a process interruption the next Android
 file selection clears leftovers. Media bytes stream directly
-to S3. After confirmation, tap the recording in the chat. If confirmation fails,
+to S3. API 0.1.6 uses multipart upload above 1 GiB.
+A fresh URL is issued per part, with at most two retries of the current
+part on transfer failures. The editor must stay open. The provider's
+object size and available storage still apply. After confirmation, tap the recording in the chat. If confirmation fails,
 retry while the form stays open. This does not repeat the upload.
 If the selected file is unavailable, choose “Заменить файл” and select the
 same file again. The progress bar shows bytes passed to the HTTP client.
@@ -175,7 +178,7 @@ The macOS DMG includes installation instructions, an arrow and an Applications s
 
 macOS and Windows packages are unsigned. iOS is compiled without signing for CI only; it is not an installable IPA and is excluded from the update manifest. Apple Developer, signing and TestFlight remain to be connected. No app-store delivery is configured.
 
-## Windows desktop build 0.1.11+13
+## Windows desktop (0.1.12)
 
 This build enables the desktop layout and a Media Foundation playback plugin
 on Windows. The 0.1.11+12 release installer does not include that plugin.
@@ -188,3 +191,15 @@ private links under Settings. Frame previews remain Android and macOS only.
 [Architecture and infrastructure](https://github.com/ZeraiGR/media-knowledge) · [Release and deployment guide](https://github.com/ZeraiGR/media-knowledge/blob/main/docs/infrastructure.md) · [GitHub Project](https://github.com/users/ZeraiGR/projects/1) · [Detailed documentation](https://github.com/ZeraiGR/personal-docs/tree/main/src/content/docs/personal/media-knowledge)
 
 Secrets, private deployment addresses, owner media and local AI models stay outside Git.
+
+## Library changes in 0.1.12
+
+Use the card's “⋯” to delete one recording or post. The chat header offers
+“Очистить чат” for all posts and confirmed recordings, including those outside
+the search filter. This requires the updated server. Clearing keeps the chat.
+“Удалить чат” moves its materials to the default library. That chat can be
+cleared but cannot be removed. Recording files stay in S3.
+
+Clients check chat and material metadata every eight seconds while active
+and once upon resume. A failed background check keeps the last good list.
+Profile, playback positions, annotations and plan data remain device-local.

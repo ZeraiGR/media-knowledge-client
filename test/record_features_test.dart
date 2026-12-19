@@ -121,7 +121,17 @@ void main() {
     }
 
     await tap(find.text('Открыть'));
-    await tap(find.byTooltip('Изменить фото профиля'));
+    final editPhoto = find.byTooltip('Изменить фото профиля');
+    expect(tester.getSize(editPhoto), const Size.square(44));
+    final badge = find
+        .descendant(of: editPhoto, matching: find.byType(Container))
+        .last;
+    expect(tester.getSize(badge), const Size.square(28));
+    expect(
+      tester.getBottomRight(badge),
+      tester.getBottomRight(find.byType(CircleAvatar)),
+    );
+    await tap(editPhoto);
     await tap(find.text('Убрать фото'));
     expect(find.byTooltip('Изменить фото профиля'), findsNothing);
     expect(result, isNull);

@@ -380,14 +380,30 @@ class _ProfileFormState extends State<ProfileForm> {
               ),
               if (photo != null)
                 Positioned(
-                  right: -6,
-                  bottom: -4,
-                  child: Material(
-                    color: Theme.of(context).colorScheme.surface,
-                    shape: const CircleBorder(),
+                  right: 0,
+                  bottom: 0,
+                  child: SizedBox.square(
+                    dimension: 44,
                     child: PopupMenuButton<String>(
                       tooltip: 'Изменить фото профиля',
-                      icon: const Icon(LucideIcons.pencil, size: 16),
+                      child: Align(
+                        alignment: Alignment.bottomRight,
+                        child: Container(
+                          width: 28,
+                          height: 28,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: Theme.of(context).colorScheme.surface,
+                            border: Border.all(
+                              color: Theme.of(
+                                context,
+                              ).colorScheme.surfaceContainer,
+                              width: 1.5,
+                            ),
+                          ),
+                          child: const Icon(LucideIcons.pencil, size: 13),
+                        ),
+                      ),
                       onSelected: (action) {
                         if (action == 'pick') {
                           pick();

@@ -49,7 +49,6 @@ class MainActivity : FlutterActivity() {
         const val PICK_VIDEO = 4381
         const val PICK_AVATAR = 4382
         const val MAX_AVATAR_BYTES = 20L * 1024 * 1024
-        const val MAX_BYTES = 1L shl 30
         var cleaned = false
         var avatarsCleaned = false
     }
@@ -210,7 +209,6 @@ class MainActivity : FlutterActivity() {
                 val index = cursor.getColumnIndex(OpenableColumns.SIZE)
                 if (index >= 0 && !cursor.isNull(index)) {
                     val size = cursor.getLong(index)
-                    if (size > MAX_BYTES) throw InvalidSelection()
                     if (size > directory.usableSpace) throw StorageFull()
                 }
             }
@@ -228,7 +226,7 @@ class MainActivity : FlutterActivity() {
         }
         // The provider controls the display name. Never use it as a local path.
         val file = File.createTempFile("clip-", ".$extension", directory)
-        copySelection(uri, file, MAX_BYTES)
+        copySelection(uri, file, Long.MAX_VALUE)
         return mapOf("path" to file.absolutePath, "name" to name)
     }
 

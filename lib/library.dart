@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
@@ -41,7 +42,8 @@ class VideoLibrary extends StatefulWidget {
   State<VideoLibrary> createState() => _VideoLibraryState();
 }
 
-class _VideoLibraryState extends State<VideoLibrary> {
+class _VideoLibraryState extends State<VideoLibrary>
+    with WidgetsBindingObserver {
   late final api = LibraryApi(widget.origin, widget.client);
   SharedPreferences get prefs => widget.prefs;
   late final folders =
@@ -75,10 +77,14 @@ class _VideoLibraryState extends State<VideoLibrary> {
       if (mounted) takeLink();
     });
     load();
+    WidgetsBinding.instance.addObserver(this);
+    _startSync();
   }
 
   @override
   void dispose() {
+    _timer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
     linkChannel.setMethodCallHandler(null);
     searchFocus.dispose();
     search.dispose();
@@ -149,6 +155,7 @@ class _VideoLibraryState extends State<VideoLibrary> {
     }
     final result = await editRecording(context, api, item);
     if (!mounted || result == null) return null;
+    _revision++;
     setState(() {
       videos = [
         for (final entry in videos) entry.id == result.id ? result : entry,
@@ -232,33 +239,79 @@ class _VideoLibraryState extends State<VideoLibrary> {
     }
   }
 
-  Future<void> load() async {
-    setState(() {
-      loading = true;
-      error = null;
-    });
+  Timer? _timer;
+  bool _syncing = false;
+  int _revision = 0;
+
+  void _startSync() {
+    _timer?.cancel();
+    _timer = Timer.periodic(
+      const Duration(seconds: 8),
+      (_) => load(silent: true),
+    );
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _startSync();
+      load(silent: true);
+    } else if (state != AppLifecycleState.inactive) {
+      _timer?.cancel();
+    }
+  }
+
+  Future<void> load({bool silent = false}) async {
+    if (silent && (loading || _syncing || changingFolder || removing)) return;
+    if (silent) {
+      _syncing = true;
+    } else {
+      setState(() {
+        loading = true;
+        error = null;
+      });
+    }
+    final revision = ++_revision;
     try {
       final rooms = await api.chats();
       final entries = await api.list();
-      if (!mounted) return;
+      if (!mounted || revision != _revision || (silent && changingFolder)) {
+        return;
+      }
+      if (silent &&
+          error == null &&
+          listEquals(
+            rooms.map((c) => c.fields).toList(),
+            chats.map((c) => c.fields).toList(),
+          ) &&
+          listEquals(
+            entries.map((v) => v.fields).toList(),
+            videos.map((v) => v.fields).toList(),
+          )) {
+        return;
+      }
       setState(() {
+        error = null;
         chats = rooms;
         videos = entries;
         folders.addAll(chats.map((c) => c.folder));
         if (folder.isEmpty) folder = folders.firstOrNull ?? '';
         if (selected != null) {
           selected = chats.where((c) => c.id == selected!.id).firstOrNull;
+          if (selected == null) {
+            search.clear();
+          } else {
+            folder = selected!.folder;
+          }
         }
         if (desktop) {
           selected ??= visibleChats('').firstOrNull;
-          if (!videos.any((v) => v.id == watching?.id)) {
-            watching = null;
-            fullscreen = false;
-          }
+          watching = videos.where((v) => v.id == watching?.id).firstOrNull;
+          if (watching == null) fullscreen = false;
         }
       });
     } catch (e) {
-      if (mounted) {
+      if (!silent && mounted && revision == _revision) {
         setState(
           () => error = e is LibraryError
               ? e.message
@@ -266,7 +319,11 @@ class _VideoLibraryState extends State<VideoLibrary> {
         );
       }
     } finally {
-      if (mounted) setState(() => loading = false);
+      if (silent) {
+        _syncing = false;
+      } else if (mounted) {
+        setState(() => loading = false);
+      }
     }
   }
 
@@ -354,6 +411,7 @@ class _VideoLibraryState extends State<VideoLibrary> {
       ChatForm(api, old?.folder ?? folder, old),
     );
     if (chat == null || !mounted) return;
+    _revision++;
     setState(() {
       chats.removeWhere((c) => c.id == chat.id);
       chats.add(chat);
@@ -362,40 +420,186 @@ class _VideoLibraryState extends State<VideoLibrary> {
     if (old == null) navigate(chat: chat);
   }
 
-  Future<void> remove(Chat chat) async {
-    final yes = await panel<bool>(
-      context,
-      'Удалить чат?',
-      Builder(
-        builder: (ctx) => Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              'Записи и посты из «${chat.title}» перейдут в «${chats.firstWhere((c) => c.id == "library").title}».',
+  Future<bool> confirmRemoval(
+    String title,
+    String detail,
+    String action,
+  ) async {
+    return await panel<bool>(
+          context,
+          title,
+          Builder(
+            builder: (ctx) => Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(detail),
+                const SizedBox(height: 20),
+                Row(
+                  children: [
+                    for (final confirm in [false, true]) ...[
+                      if (confirm) const SizedBox(width: 8),
+                      Expanded(
+                        child: OutlinedButton(
+                          autofocus: !confirm,
+                          style: OutlinedButton.styleFrom(
+                            minimumSize: const Size(0, 44),
+                            foregroundColor: confirm
+                                ? Theme.of(ctx).colorScheme.error
+                                : null,
+                            side: confirm
+                                ? BorderSide(
+                                    color: Theme.of(ctx).colorScheme.error,
+                                  )
+                                : null,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 10,
+                            ),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                          ),
+                          onPressed: () => Navigator.pop(ctx, confirm),
+                          child: Text(
+                            confirm ? action : 'Отмена',
+                            textAlign: TextAlign.center,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ],
             ),
-            const SizedBox(height: 16),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Удалить чат'),
-            ),
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Отмена'),
-            ),
-          ],
-        ),
-      ),
-    );
-    if (yes != true || !mounted) return;
+          ),
+          bottom: !desktop,
+        ) ==
+        true;
+  }
+
+  bool removing = false;
+
+  Future<void> runRemoval(
+    Future<void> Function() request,
+    VoidCallback apply,
+  ) async {
+    if (!mounted || removing) return;
+    removing = true;
     try {
-      await api.removeChat(chat.id);
-      if (mounted) await load();
-    } catch (_) {
-      if (mounted) {
-        setState(() => error = 'Не удалось удалить чат. Повторите попытку.');
+      await request();
+      if (!mounted) return;
+      _revision++;
+      setState(apply);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            e is LibraryError
+                ? e.message
+                : 'Не удалось подтвердить удаление. Проверьте подключение.',
+          ),
+        ),
+      );
+    } finally {
+      removing = false;
+    }
+    if (mounted && !_syncing) await load(silent: true);
+  }
+
+  Future<void> remove(Chat chat) async {
+    if (chat.id == 'library') return;
+    final destination = chats.where((c) => c.id == 'library').firstOrNull;
+    if (destination == null) return;
+    if (!await confirmRemoval(
+      'Удалить чат?',
+      'Записи и посты из «${chat.title}» перейдут в «${destination.title}».',
+      'Удалить чат',
+    )) {
+      return;
+    }
+    await runRemoval(() => api.removeChat(chat.id), () {
+      chats.removeWhere((c) => c.id == chat.id);
+      videos = [
+        for (final item in videos)
+          if (item.chatId == chat.id)
+            VideoEntry(
+              item.id,
+              item.title,
+              item.bytes,
+              chatId: destination.id,
+              description: item.description,
+              format: item.format,
+            )
+          else
+            item,
+      ];
+      if (selected?.id == chat.id) {
+        search.clear();
+        selected = desktop ? visibleChats('').firstOrNull : null;
+        watching = null;
+        fullscreen = false;
       }
+      if (pins.remove(chat.id)) prefs.setStringList('chatPins', pins);
+      if (order.remove(chat.id)) prefs.setStringList('chatOrder', order);
+    });
+  }
+
+  void forgetMaterials(List<VideoEntry> items) {
+    final ids = items.map((item) => item.id).toSet();
+    videos.removeWhere((item) => ids.contains(item.id));
+    if (ids.contains(watching?.id)) {
+      watching = null;
+      fullscreen = false;
+    }
+    planned.removeWhere(ids.contains);
+    prefs.setStringList('plannedVideos', planned);
+    for (final id in ids) {
+      if (prefs.containsKey('completed.$id')) prefs.remove('completed.$id');
     }
   }
+
+  Future<void> removeEntry(VideoEntry item) async {
+    final action = item.isPost ? 'Удалить пост' : 'Удалить запись';
+    final detail = item.isPost
+        ? 'Пост исчезнет из медиатеки на всех устройствах.'
+        : 'Запись исчезнет из медиатеки на всех устройствах. Файл останется в хранилище.';
+    if (!await confirmRemoval(
+      '$action?',
+      '«${item.title}»\n\n$detail',
+      action,
+    )) {
+      return;
+    }
+    await runRemoval(
+      () => api.removeMaterial(item),
+      () => forgetMaterials([item]),
+    );
+  }
+
+  Future<void> clearChat(Chat chat) async {
+    final items = videos.where((item) => item.chatId == chat.id).toList();
+    if (items.isEmpty) return;
+    if (!await confirmRemoval(
+      'Очистить чат?',
+      'Из «${chat.title}» исчезнут все посты и записи на всех устройствах, включая скрытые поиском. Всего материалов — ${items.length}. Сам чат и файлы в хранилище останутся.',
+      'Очистить чат',
+    )) {
+      return;
+    }
+    await runRemoval(() => api.clearChat(chat.id, items), () {
+      forgetMaterials(items);
+      if (selected?.id == chat.id) search.clear();
+    });
+  }
+
+  Widget chatMenu(Chat chat) => ActionDots('Меню чата', [
+    if (videos.any((v) => v.chatId == chat.id))
+      (LucideIcons.eraser, 'Очистить чат', () => clearChat(chat)),
+    if (chat.id != 'library')
+      (LucideIcons.trash2, 'Удалить чат', () => remove(chat)),
+    (LucideIcons.pencil, 'Переименовать', () => edit(chat)),
+  ]);
 
   Future<void> createFolder() async {
     if (changingFolder) return;
@@ -457,6 +661,7 @@ class _VideoLibraryState extends State<VideoLibrary> {
       );
       return;
     }
+    _revision++;
     setState(() => changingFolder = true);
     try {
       if (count > 0) await api.moveFolder(name, target, count);
@@ -601,6 +806,12 @@ class _VideoLibraryState extends State<VideoLibrary> {
                 action(LucideIcons.arrowDown, 'Ниже', () => move(1)),
               action(LucideIcons.camera, 'Изменить фото', () => edit(chat)),
               action(LucideIcons.pencil, 'Переименовать', () => edit(chat)),
+              if (videos.any((v) => v.chatId == chat.id))
+                action(
+                  LucideIcons.eraser,
+                  'Очистить чат',
+                  () => clearChat(chat),
+                ),
               if (chat.id != 'library')
                 action(LucideIcons.trash2, 'Удалить чат', () => remove(chat)),
             ],
@@ -633,7 +844,9 @@ class _VideoLibraryState extends State<VideoLibrary> {
             MaterialPageRoute(builder: (_) => RecordForm(api, chat)),
           );
     if (!mounted || entry == null) return;
+    _revision++;
     setState(() {
+      videos.removeWhere((v) => v.id == entry.id);
       search.clear();
       videos.insert(0, entry);
     });
@@ -651,6 +864,7 @@ class _VideoLibraryState extends State<VideoLibrary> {
       follow: follow,
       onSaved: (entry) {
         if (!mounted) return;
+        _revision++;
         setState(() {
           final index = videos.indexWhere((v) => v.id == entry.id);
           if (index < 0) {
@@ -1145,7 +1359,12 @@ class _VideoLibraryState extends State<VideoLibrary> {
       child: InkWell(
         onTap: () => play(e),
         child: Padding(
-          padding: EdgeInsets.all(desktop ? 18 : 16),
+          padding: EdgeInsets.fromLTRB(
+            desktop ? 18 : 16,
+            0,
+            desktop ? 18 : 16,
+            desktop ? 18 : 16,
+          ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -1166,9 +1385,18 @@ class _VideoLibraryState extends State<VideoLibrary> {
                       ),
                     ),
                   ),
+                  SizedBox.square(
+                    dimension: 44,
+                    child: ActionDots(e.isPost ? 'Меню поста' : 'Меню записи', [
+                      (
+                        LucideIcons.trash2,
+                        e.isPost ? 'Удалить пост' : 'Удалить запись',
+                        () => removeEntry(e),
+                      ),
+                    ]),
+                  ),
                 ],
               ),
-              const SizedBox(height: 12),
               if (!e.isPost) ...[
                 if (e.isAudio)
                   ClipRRect(
@@ -1344,6 +1572,7 @@ class _VideoLibraryState extends State<VideoLibrary> {
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
+              chatMenu(chat),
             ],
           ),
         ),

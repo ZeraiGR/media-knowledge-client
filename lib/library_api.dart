@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' show min;
 
 import 'package:file_selector/file_selector.dart';
 import 'package:http/http.dart' as http;
@@ -17,6 +18,7 @@ class Chat {
   factory Chat.fromJson(Map<String, dynamic> row) =>
       Chat(row['id'], row['title'], row['folder']);
   final String id, title, folder;
+  (String, String, String) get fields => (id, title, folder);
 }
 
 const mediaTypes = {
@@ -32,7 +34,7 @@ String? mediaFormat(String name) {
   return mediaTypes.containsKey(format) ? format : null;
 }
 
-const fileHint = 'MP4, MP3, M4A или WAV до 1 ГиБ';
+const fileHint = 'MP4, MP3, M4A или WAV';
 
 class VideoEntry {
   const VideoEntry(
@@ -57,16 +59,38 @@ class VideoEntry {
   final String chatId, description, format;
   bool get isAudio => mediaTypes[format]?.startsWith('audio/') == true;
   bool get isPost => format == 'post';
+  (String, String, int, String, String, String) get fields =>
+      (id, title, bytes, chatId, description, format);
+}
+
+class UploadedRecording extends VideoEntry {
+  const UploadedRecording(
+    super.id,
+    super.title,
+    super.bytes, {
+    required super.chatId,
+    required super.description,
+    required super.format,
+    required this.etags,
+  });
+  final List<String> etags;
 }
 
 class _VideoUpload extends http.BaseRequest {
-  _VideoUpload(Uri uri, this.file, int size, String contentType, this.progress)
-    : super('PUT', uri) {
+  _VideoUpload(
+    Uri uri,
+    this.file,
+    int size,
+    String contentType,
+    this.progress, {
+    this.offset = 0,
+  }) : super('PUT', uri) {
     contentLength = size;
     followRedirects = false;
     headers['Content-Type'] = contentType;
   }
   final XFile file;
+  final int offset;
   final void Function(double) progress;
 
   @override
@@ -75,7 +99,7 @@ class _VideoUpload extends http.BaseRequest {
     var sent = 0;
     var percent = -1;
     return http.ByteStream(
-      file.openRead().map((chunk) {
+      file.openRead(offset, offset + contentLength!).map((chunk) {
         sent += chunk.length;
         final next = sent * 100 ~/ contentLength!;
         if (next != percent) {
@@ -110,6 +134,16 @@ class LibraryApi {
             'Сократите текст поста. Размер запроса превышает 64 КиБ.',
           );
         }
+      } else if (path.endsWith('/complete')) {
+        if (req.bodyBytes.length > 1 << 20) {
+          throw const LibraryError('Список частей файла слишком большой.');
+        }
+      } else if (path.endsWith('/clear')) {
+        if (req.bodyBytes.length > 1 << 20) {
+          throw const LibraryError(
+            'Слишком много материалов для одной очистки.',
+          );
+        }
       } else if (req.bodyBytes.length > 2048) {
         throw const LibraryError('Сократите название или описание.');
       }
@@ -134,6 +168,17 @@ class LibraryApi {
     if (res.statusCode == 409 && path == 'chats/move-folder') {
       throw const LibraryError(
         'Список чатов изменился. Проверьте папку и повторите попытку.',
+      );
+    }
+    if (res.statusCode == 409 && path.endsWith('/clear')) {
+      throw const LibraryError(
+        'Содержимое чата изменилось. Проверьте список ещё раз.',
+      );
+    }
+    if ((res.statusCode == 404 || res.statusCode == 405) &&
+        (path.endsWith('/clear') || path.endsWith('/remove'))) {
+      throw const LibraryError(
+        'Материал или чат недоступен. Проверьте список и версию сервера.',
       );
     }
     if (res.statusCode == 204) return null;
@@ -168,6 +213,27 @@ class LibraryApi {
 
   Future<void> removeChat(String id) async {
     await _request('POST', 'chats/$id/remove');
+  }
+
+  Future<void> removeMaterial(VideoEntry item) async {
+    final kind = item.isPost ? 'posts' : 'videos';
+    await _request(
+      'POST',
+      'chats/${item.chatId}/materials/$kind/${item.id}/remove',
+    );
+  }
+
+  Future<void> clearChat(String id, List<VideoEntry> items) async {
+    await _request('POST', 'chats/$id/clear', {
+      'posts': [
+        for (final item in items)
+          if (item.isPost) item.id,
+      ],
+      'videos': [
+        for (final item in items)
+          if (!item.isPost) item.id,
+      ],
+    });
   }
 
   Future<List<VideoEntry>> list() async {
@@ -220,11 +286,103 @@ class LibraryApi {
     return data['url'] as String;
   }
 
-  Future<void> complete(String id) async {
-    await _request('POST', 'videos/$id/complete');
+  Future<void> complete(String id, {List<String> etags = const []}) async {
+    await _request(
+      'POST',
+      'videos/$id/complete',
+      etags.isEmpty ? null : {'etags': etags},
+    );
   }
 
-  Future<VideoEntry> upload(
+  Future<void> abort(String id) async {
+    try {
+      await _request('POST', 'videos/$id/abort');
+    } catch (_) {
+      // A disconnected device cannot clean up the upload. Preserve the original error.
+    }
+  }
+
+  Future<List<String>> _sendParts(
+    XFile file,
+    String id,
+    String format,
+    int size,
+    int chunk,
+    void Function(double) progress,
+  ) async {
+    final tags = <String>[];
+    var highWater = 0.0;
+    try {
+      if (chunk < 5 << 20 ||
+          chunk > 5 << 30 ||
+          (size + chunk - 1) ~/ chunk > 10000) {
+        throw const LibraryError('Сервер вернул неверный размер части.');
+      }
+      for (var start = 0; start < size; start += chunk) {
+        final number = tags.length + 1;
+        final length = min(chunk, size - start);
+        for (var attempt = 0; ; attempt++) {
+          try {
+            final part = await _request('POST', 'videos/$id/parts/$number');
+            final uri = storageUri(
+              part['url'] as String,
+              videoId: id,
+              format: format,
+            );
+            if (uri == null ||
+                uri.queryParameters['partNumber'] != '$number' ||
+                (uri.queryParameters['uploadId'] ?? '').isEmpty) {
+              throw const LibraryError(
+                'Сервер вернул неверный адрес части файла.',
+              );
+            }
+            final response = await client
+                .send(
+                  _VideoUpload(uri, file, length, mediaTypes[format]!, (
+                    fraction,
+                  ) {
+                    final value = (start + length * fraction) / size;
+                    if (value > highWater) {
+                      highWater = value;
+                      progress(value);
+                    }
+                  }, offset: start),
+                )
+                .timeout(const Duration(minutes: 30));
+            await response.stream.drain<void>().timeout(
+              const Duration(seconds: 15),
+            );
+            final tag = response.headers.entries
+                .where((e) => e.key.toLowerCase() == 'etag')
+                .firstOrNull
+                ?.value;
+            if (response.statusCode != 200 || tag == null || tag.isEmpty) {
+              throw http.ClientException('Part rejected');
+            }
+            tags.add(tag);
+            break;
+          } catch (e) {
+            if (attempt >= 2 ||
+                e is FileSystemException ||
+                !(e is http.ClientException ||
+                    e is TimeoutException ||
+                    e is IOException)) {
+              rethrow;
+            }
+            await Future<void>.delayed(
+              Duration(milliseconds: 500 * (attempt + 1)),
+            );
+          }
+        }
+      }
+      return tags;
+    } catch (_) {
+      await abort(id);
+      rethrow;
+    }
+  }
+
+  Future<UploadedRecording> upload(
     XFile file,
     void Function(double) progress, {
     String? chatId,
@@ -235,7 +393,7 @@ class LibraryApi {
     try {
       final size = await file.length();
       final format = mediaFormat(file.name);
-      if (size < 1 || size > 1 << 30 || format == null) {
+      if (size < 1 || format == null) {
         throw const LibraryError('Выберите непустой файл. $fileHint.');
       }
       final name = file.name.substring(0, file.name.length - 4).trim();
@@ -252,28 +410,42 @@ class LibraryApi {
         if (description.isNotEmpty) 'description': description,
       });
       final id = data['id'] as String;
-      final uri = storageUri(
-        data['url'] as String,
-        videoId: id,
-        format: format,
-      );
-      if (uri == null) {
-        throw const LibraryError('Сервер вернул неверный адрес загрузки.');
-      }
-      sendingFile = true;
-      final response = await client
-          .send(_VideoUpload(uri, file, size, mediaTypes[format]!, progress))
-          .timeout(const Duration(minutes: 30));
-      await response.stream.drain<void>().timeout(const Duration(seconds: 15));
-      if (response.statusCode != 200) {
+      if (!RegExp(r'^[a-f0-9]{32}$').hasMatch(id)) {
         throw const LibraryError(
-          'Хранилище не приняло файл. Попробуйте загрузить его ещё раз.',
+          'Сервер вернул неверный идентификатор записи.',
         );
       }
-      return VideoEntry(
+      final List<String> etags;
+      sendingFile = true;
+      if (data['partSize'] case final int chunk) {
+        etags = await _sendParts(file, id, format, size, chunk, progress);
+      } else {
+        etags = const [];
+        final uri = storageUri(
+          data['url'] as String,
+          videoId: id,
+          format: format,
+        );
+        if (uri == null) {
+          throw const LibraryError('Сервер вернул неверный адрес загрузки.');
+        }
+        final response = await client
+            .send(_VideoUpload(uri, file, size, mediaTypes[format]!, progress))
+            .timeout(const Duration(minutes: 30));
+        await response.stream.drain<void>().timeout(
+          const Duration(seconds: 15),
+        );
+        if (response.statusCode != 200) {
+          throw const LibraryError(
+            'Хранилище не приняло файл. Попробуйте загрузить его ещё раз.',
+          );
+        }
+      }
+      return UploadedRecording(
         id,
         title,
         size,
+        etags: etags,
         chatId: chatId ?? 'library',
         description: description,
         format: format,
