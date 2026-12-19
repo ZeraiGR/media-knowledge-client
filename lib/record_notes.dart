@@ -1,9 +1,12 @@
 import 'dart:convert';
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'design.dart';
 import 'fragment_editor.dart';
+import 'record_timeline.dart';
+import 'record_tabs.dart';
 
 class RecordNotes extends StatefulWidget {
   const RecordNotes({
@@ -17,82 +20,154 @@ class RecordNotes extends StatefulWidget {
     required this.playClip,
     required this.initialTab,
     required this.onTab,
+    required this.duration,
+    required this.onChanged,
+    required this.share,
+    this.onEdit,
   });
   final String id, title;
-  final int initialTab;
+  final int duration;
+  final int? initialTab;
   final ValueChanged<int> onTab;
+  final VoidCallback onChanged;
+  final VoidCallback? onEdit;
+  final ValueChanged<Annotation?> share;
   final SharedPreferences prefs;
   final Duration Function() position;
   final ValueChanged<double> seek;
-  final Future<Map<String, dynamic>?> Function(Map<String, dynamic>?) editClip;
+  final Future<Annotation?> Function(Annotation?) editClip;
   final void Function(int, int) playClip;
   @override
   State<RecordNotes> createState() => _RecordNotesState();
 }
 
 class _RecordNotesState extends State<RecordNotes> {
-  static const tabs = ['Заметки', 'Метки', 'Фрагменты'];
-  late int tab = widget.initialTab;
+  late RecordTabs tabs = RecordTabs.load(widget.prefs);
+  late int tab = tabs.visible.contains(widget.initialTab)
+      ? widget.initialTab!
+      : tabs.visible.first;
+  late final items = annotations(widget.prefs, widget.id);
+  final scroll = ScrollController();
+  final tabKeys = List.generate(tabNames.length, (_) => GlobalKey());
   String get key => 'video.annotations.${widget.id}';
-  late final items = [
-    for (final entry in widget.prefs.getStringList(key) ?? <String>[])
-      jsonDecode(entry) as Map<String, dynamic>,
+  String get transcriptKey => 'video.transcript.${widget.id}';
+  late List<Annotation> transcript = [
+    for (final entry in widget.prefs.getStringList(transcriptKey) ?? <String>[])
+      jsonDecode(entry) as Annotation,
   ];
-  String stamp(int ms) =>
-      '${ms ~/ 60000}:${(ms ~/ 1000 % 60).toString().padLeft(2, "0")}';
-  Future<void> persist(List<Map<String, dynamic>> next) async {
-    next.sort((a, b) => (a['ms'] as int).compareTo(b['ms']));
-    final ok = await widget.prefs.setStringList(
-      key,
-      next.map(jsonEncode).toList(),
-    );
-    if (!mounted) return;
-    if (ok) {
-      setState(() {
-        items
-          ..clear()
-          ..addAll(next);
-      });
-    } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Не удалось сохранить изменения.')),
-      );
+
+  @override
+  void dispose() {
+    scroll.dispose();
+    super.dispose();
+  }
+
+  void select(int id) {
+    widget.onTab(id);
+    setState(() => tab = id);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final ctx = tabKeys[id].currentContext;
+      if (ctx != null && scroll.hasClients) {
+        scroll.position.ensureVisible(
+          ctx.findRenderObject()!,
+          alignment: .5,
+          duration: const Duration(milliseconds: 180),
+        );
+      }
+    });
+  }
+
+  Future<void> settings() async {
+    final next = await chooseTabs(context, widget.prefs);
+    if (!mounted || next == null) return;
+    tabs = next;
+    select(tabs.visible.contains(tab) ? tab : tabs.visible.first);
+  }
+
+  void failure(String text) {
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
     }
   }
 
-  Future<void> edit([Map<String, dynamic>? original]) async {
-    final entry = await widget.editClip(original);
-    if (!mounted || entry == null) return;
-    await persist([...items.where((e) => e != original), entry]);
+  Future<void> persist(List<Annotation> next) async {
+    next.sort((a, b) => (a['ms'] as int).compareTo(b['ms']));
+    try {
+      if (await widget.prefs.setStringList(
+        key,
+        next.map(jsonEncode).toList(),
+      )) {
+        if (!mounted) return;
+        setState(() {
+          items
+            ..clear()
+            ..addAll(next);
+        });
+        widget.onChanged();
+        return;
+      }
+    } catch (_) {}
+    failure('Не удалось сохранить изменения.');
   }
 
-  Future<void> add() async {
-    if (tab == 2) return edit();
-    final ms = widget.position().inMilliseconds;
-    var name = '';
-    final entry = await panel<Map<String, dynamic>>(
+  Future<void> edit([Annotation? original]) async {
+    final entry = tab == 2
+        ? await widget.editClip(original)
+        : await editText(original);
+    if (mounted && entry != null) {
+      await persist([...items.where((e) => e != original), entry]);
+    }
+  }
+
+  Future<Annotation?> editText(Annotation? old) async {
+    final note = tab == 0;
+    final ms = old?['ms'] as int? ?? widget.position().inMilliseconds;
+    var time = clipTime(ms);
+    var name = old?['name'] as String? ?? '';
+    String? error;
+    return panel<Annotation>(
       context,
-      ['Новая заметка', 'Новая метка'][tab],
-      Builder(
-        builder: (ctx) => Column(
+      note
+          ? (old == null ? 'Новая заметка' : 'Редактировать заметку')
+          : (old == null ? 'Новая метка' : 'Редактировать метку'),
+      StatefulBuilder(
+        builder: (ctx, update) => Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            FieldLabel('Начало · ${stamp(ms)}'),
-            TextField(
+            if (note)
+              FieldLabel('Начало · ${clipTime(ms)}')
+            else ...[
+              const FieldLabel('Время'),
+              TextFormField(
+                initialValue: time,
+                onChanged: (value) => time = value,
+                decoration: InputDecoration(errorText: error),
+              ),
+              const SizedBox(height: 12),
+            ],
+            TextFormField(
+              initialValue: name,
               autofocus: true,
-              maxLines: 3,
+              maxLines: note ? 4 : 1,
               decoration: InputDecoration(
-                hintText: tab == 0 ? 'Текст заметки' : 'Название',
+                hintText: note ? 'Текст заметки' : 'Название',
               ),
               onChanged: (s) => name = s.trim(),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 16),
             FilledButton(
               onPressed: () {
+                final at = parseClipTime(time);
+                if (at == null ||
+                    at > widget.duration ||
+                    !note && at == widget.duration) {
+                  update(() => error = 'Укажите время внутри записи.');
+                  return;
+                }
                 Navigator.pop(ctx, {
-                  'ms': ms,
+                  'ms': at,
                   'tab': tab,
-                  'name': name.isEmpty ? stamp(ms) : name,
+                  'name': name.isEmpty ? clipTime(at) : name,
                 });
               },
               child: const Text('Сохранить'),
@@ -101,111 +176,328 @@ class _RecordNotesState extends State<RecordNotes> {
         ),
       ),
     );
-    if (entry != null && mounted) await persist([...items, entry]);
+  }
+
+  Future<void> remove(Annotation item) async {
+    final ok = await panel<bool>(
+      context,
+      ['Удалить заметку?', 'Удалить метку?', 'Удалить фрагмент?'][tab],
+      Builder(
+        builder: (ctx) => Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(item['name'], maxLines: 3, overflow: TextOverflow.ellipsis),
+            const SizedBox(height: 18),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Удалить'),
+            ),
+            const SizedBox(height: 8),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Отмена'),
+            ),
+          ],
+        ),
+      ),
+      bottom: true,
+    );
+    if (ok == true && mounted) await persist([...items]..remove(item));
+  }
+
+  Future<void> subtitles() async {
+    try {
+      final file = await openFile(
+        acceptedTypeGroups: const [
+          XTypeGroup(
+            label: 'Субтитры',
+            extensions: ['srt', 'vtt'],
+            mimeTypes: ['text/vtt', 'application/x-subrip', 'text/plain'],
+            uniformTypeIdentifiers: ['public.text', 'public.data'],
+          ),
+        ],
+      );
+      if (file == null) return;
+      if (await file.length() > 1024 * 1024) throw const FormatException();
+      final rows = parseSubtitles(await file.readAsString(), widget.duration);
+      if (rows.isEmpty) throw const FormatException();
+      if (!mounted) return;
+      if (transcript.isNotEmpty) {
+        final confirmed = await panel<bool>(
+          context,
+          'Заменить транскрипцию?',
+          Builder(
+            builder: (ctx) => FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Заменить'),
+            ),
+          ),
+          bottom: true,
+        );
+        if (confirmed != true || !mounted) return;
+      }
+      if (!await widget.prefs.setStringList(
+        transcriptKey,
+        rows.map(jsonEncode).toList(),
+      )) {
+        throw const FormatException();
+      }
+      if (mounted) setState(() => transcript = rows);
+    } catch (_) {
+      failure(
+        'Выберите файл SRT или WebVTT в UTF-8 до 1 МБ с тайм-кодами этой записи.',
+      );
+    }
+  }
+
+  Widget tabsRow(bool desktop) {
+    Widget arrow(int sign) => IconButton(
+      tooltip: sign < 0 ? 'Предыдущие вкладки' : 'Следующие вкладки',
+      icon: Icon(
+        sign < 0 ? LucideIcons.chevronLeft : LucideIcons.chevronRight,
+        size: 14,
+      ),
+      onPressed: () => scroll.animateTo(
+        (scroll.offset + sign * 135).clamp(0, scroll.position.maxScrollExtent),
+        duration: const Duration(milliseconds: 180),
+        curve: Curves.easeOut,
+      ),
+    );
+    return LayoutBuilder(
+      builder: (ctx, bounds) {
+        final arrows =
+            desktop &&
+            bounds.maxWidth < tabs.visible.length * 112 + 40 &&
+            bounds.maxWidth >= 320;
+        return Row(
+          children: [
+            if (arrows) arrow(-1),
+            Expanded(
+              child: SingleChildScrollView(
+                controller: scroll,
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    for (final id in tabs.visible)
+                      TextButton(
+                        key: tabKeys[id],
+                        onPressed: () => select(id),
+                        style: TextButton.styleFrom(
+                          backgroundColor: id == tab
+                              ? const Color(0x33ffbe60)
+                              : null,
+                          minimumSize: Size(0, desktop ? 36 : 44),
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            Text(
+                              tabNames[id],
+                              style: const TextStyle(fontSize: 13),
+                            ),
+                            if (id != 3) ...[
+                              const SizedBox(width: 8),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(12),
+                                  color: Theme.of(context).colorScheme.onSurface
+                                      .withValues(alpha: id == tab ? .15 : .06),
+                                ),
+                                child: Text(
+                                  items
+                                      .where((e) => e['tab'] == id)
+                                      .length
+                                      .toString(),
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            if (arrows) arrow(1),
+            IconButton(
+              tooltip: 'Настроить вкладки',
+              onPressed: settings,
+              icon: const Icon(LucideIcons.slidersHorizontal, size: 16),
+            ),
+          ],
+        );
+      },
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final visible = items.where((e) => e['tab'] == tab);
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(20, 18, 20, 8),
-      children: [
-        Text(
-          widget.title,
-          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-        ),
-        const SizedBox(height: 14),
-        const Divider(),
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 10),
-          child: SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                for (int i = 0; i < tabs.length; i++)
-                  TextButton(
-                    onPressed: () {
-                      widget.onTab(i);
-                      setState(() => tab = i);
-                    },
-                    style: TextButton.styleFrom(
-                      backgroundColor: i == tab
-                          ? const Color(0x33ffbe60)
-                          : null,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(6),
+    final desktop = Theme.of(context).platform == TargetPlatform.macOS;
+    final visible = tab == 3
+        ? transcript
+        : items.where((e) => e['tab'] == tab).toList();
+    return ListView.builder(
+      padding: EdgeInsets.fromLTRB(20, desktop ? 12 : 8, 20, 8),
+      itemCount: visible.length + 1,
+      itemBuilder: (context, index) {
+        if (index == 0) {
+          return Column(
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      widget.title,
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                      ),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  if (widget.onEdit != null)
+                    IconButton(
+                      tooltip: 'Редактировать запись',
+                      onPressed: widget.onEdit,
+                      icon: const Icon(LucideIcons.pencil, size: 16),
+                    ),
+                  IconButton(
+                    tooltip: 'Поделиться записью',
+                    onPressed: () => widget.share(null),
+                    icon: const Icon(LucideIcons.share2, size: 16),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              const Divider(),
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: tabsRow(desktop),
+              ),
+              const Divider(),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      tab == 3 ? 'Транскрипция' : '${tabNames[tab]} к записи',
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                  if (tab == 3)
+                    TextButton(
+                      onPressed: subtitles,
+                      child: const Text('Импорт SRT/VTT'),
+                    )
+                  else
+                    IconButton(
+                      tooltip: 'Добавить',
+                      onPressed: edit,
+                      icon: const Icon(LucideIcons.plus, size: 18),
+                    ),
+                ],
+              ),
+              if (tab == 3 && visible.isEmpty)
+                const Text(
+                  'Загрузите файл субтитров, чтобы переходить к нужным репликам.',
+                ),
+            ],
+          );
+        }
+        final e = visible[index - 1];
+        return Column(
+          children: [
+            InkWell(
+              onTap: () => tab == 2
+                  ? widget.playClip(e['ms'], e['end'])
+                  : widget.seek((e['ms'] as int).toDouble()),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 48),
+                child: Row(
+                  children: [
+                    if (tab == 2)
+                      const Icon(LucideIcons.play, size: 16)
+                    else
+                      Text(
+                        clipTime(e['ms']),
+                        style: const TextStyle(fontSize: 11),
+                      ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            e['name'],
+                            maxLines: tab == 3 ? null : 2,
+                            overflow: tab == 3 ? null : TextOverflow.ellipsis,
+                          ),
+                          if (tab == 2)
+                            Text(
+                              '${clipTime(e["ms"])}–${clipTime(e["end"])}',
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                        ],
                       ),
                     ),
-                    child: Text(
-                      '${tabs[i]}  ${items.where((e) => e["tab"] == i).length}',
-                      style: const TextStyle(fontSize: 13),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        ),
-        const Divider(),
-        const SizedBox(height: 14),
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                '${tabs[tab]} к записи',
-                style: const TextStyle(fontWeight: FontWeight.w700),
+                    if (tab == 2)
+                      IconButton(
+                        tooltip: 'Поделиться фрагментом',
+                        onPressed: () => widget.share(e),
+                        icon: const Icon(LucideIcons.share2, size: 16),
+                      ),
+                    if (tab != 3) ...[
+                      IconButton(
+                        tooltip: [
+                          'Редактировать заметку',
+                          'Редактировать метку',
+                          'Редактировать фрагмент',
+                        ][tab],
+                        onPressed: () => edit(e),
+                        icon: const Icon(LucideIcons.pencil, size: 16),
+                      ),
+                      IconButton(
+                        tooltip: 'Удалить',
+                        onPressed: () => remove(e),
+                        icon: const Icon(LucideIcons.trash2, size: 15),
+                      ),
+                    ],
+                  ],
+                ),
               ),
             ),
-            IconButton(
-              tooltip: 'Добавить',
-              onPressed: add,
-              icon: const Icon(LucideIcons.plus, size: 18),
-            ),
+            const Divider(),
           ],
-        ),
-        for (final e in visible) ...[
-          InkWell(
-            onTap: () => tab == 2
-                ? widget.playClip(e['ms'], e['end'])
-                : widget.seek((e['ms'] as int).toDouble()),
-            child: Row(
-              children: [
-                if (tab == 2)
-                  const Icon(LucideIcons.play, size: 16)
-                else
-                  Text(stamp(e['ms']), style: const TextStyle(fontSize: 11)),
-                const SizedBox(width: 16),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(e['name']),
-                      if (tab == 2)
-                        Text(
-                          '${clipTime(e["ms"])}–${clipTime(e["end"])}',
-                          style: const TextStyle(fontSize: 12),
-                        ),
-                    ],
-                  ),
-                ),
-                if (tab == 2)
-                  IconButton(
-                    tooltip: 'Редактировать фрагмент',
-                    onPressed: () => edit(e),
-                    icon: const Icon(LucideIcons.pencil, size: 16),
-                  ),
-                IconButton(
-                  tooltip: 'Удалить',
-                  onPressed: () => persist([...items]..remove(e)),
-                  icon: const Icon(LucideIcons.trash2, size: 14),
-                ),
-              ],
-            ),
-          ),
-          const Divider(),
-        ],
-      ],
+        );
+      },
     );
   }
+}
+
+List<Annotation> parseSubtitles(String source, int duration) {
+  final rows = <Annotation>[];
+  for (final block
+      in source.replaceAll('\r', '').split(RegExp(r'\n[ \t]*\n'))) {
+    final lines = block.split('\n');
+    final index = lines.indexWhere((line) => line.contains('-->'));
+    if (index < 0) continue;
+    final ms = parseClipTime(lines[index].split('-->').first.trim());
+    final name = lines.skip(index + 1).join(' ').trim();
+    if (ms != null && ms < duration && name.isNotEmpty) {
+      rows.add({'ms': ms, 'name': name});
+    }
+  }
+  return rows;
 }

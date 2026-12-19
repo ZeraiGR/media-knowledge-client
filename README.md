@@ -56,6 +56,50 @@ to this device. The client can request a fresh URL for the same video on a
 stream error. Video compatibility depends on device codecs. Keep the original.
 This release has no multipart upload, offline queue or cross-device progress.
 
+## Recording tools in 0.1.10
+
+The pencil on a video card edits its title and description through API 0.1.3.
+The video, annotations and saved position keep their original IDs. Use
+“Настройки → Профиль” to change the displayed name and profile image locally.
+
+Saved fragments split the scrubber and named marks appear as yellow ticks.
+The list retains overlapping fragments even when only one can occupy that part
+of the track. Use the sliders icon beside the tabs to reorder or hide sections.
+Save the layout for all recordings on this device. “Транскрипция” imports
+UTF-8 SRT or WebVTT subtitles up to 1 MiB locally. Select a cue to seek.
+
+Choose Share on a card, in the player or next to a fragment. A private
+`mediaknowledge://video/{id}` link may include millisecond `start` and `end`
+offsets. Android and macOS support opening and sending these links.
+“Настройки → Открыть по ссылке” also accepts a pasted link.
+The recipient must have owner access to the same library through Tailscale.
+The app resolves the ID against its configured API and requests its own playback
+URL. The link carries no server address, access token or signed URL.
+Range playback limits the controls. It does not grant or restrict media access.
+
+## macOS workspace
+
+The desktop workspace in this checkout opens the first chat in the selected
+folder. Right-click a chat to pin it, change its photo or edit it. Drag unpinned
+rows to reorder them. Use the gear for settings and folder order. “В план”
+adds a recording to this Mac's queue. Drag the grip to change the order.
+Completing an item moves it to “Пройденные”, where you can queue it again.
+This does not delete the original or sync progress to other devices.
+
+Use ⌘N for a chat, ⌘O to attach a recording, ⌘F to search the current feed,
+⌘R to refresh and ⌘, for settings. A recording opens on the right. Drag the
+divider or focus it and use ←/→, Home or End. Double-click or press Enter on
+the divider to restore its default width. Click the video to show or hide
+controls. In the player use Space to pause or resume, ←/→ for ten seconds,
+M to mute and F or a double-click for full screen. Escape returns to the
+panel, then closes it.
+
+AVFoundation reads the selected MP4 or a temporary S3 URL on a background
+queue. It applies the track rotation and caches a JPEG cover and eight
+thumbnails locally. A missing preview does not prevent playback or editing.
+For a smoke test, open an existing recording, resize the panel during playback,
+then open “Фрагменты” and check the strip and both drag handles.
+
 ## Development
 
 Flutter 3.44.4 / Dart 3.12.2. Run `flutter pub get --enforce-lockfile`, `flutter analyze`, `flutter test`, then `flutter run` on a supported platform.

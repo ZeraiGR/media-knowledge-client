@@ -1,9 +1,15 @@
 import 'dart:async';
+import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:media_knowledge/library.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:media_knowledge/s3_player.dart';
+import 'package:media_knowledge/record_timeline.dart';
 import 'package:media_knowledge/fragment_editor.dart';
 import 'package:media_knowledge/design.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -76,6 +82,159 @@ void main() {
     VideoPlayerPlatform.instance = player;
     SharedPreferences.setMockInitialValues({});
   });
+
+  testWidgets(
+    'macOS keeps a single player across drag, keyboard and window changes',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      tester.view.physicalSize = const Size(1440, 910);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(() {
+        tester.view.reset();
+        debugDefaultTargetPlatformOverride = null;
+      });
+      final videoId = 'c' * 32;
+      final signature = 'b' * 64;
+      final url =
+          'https://storage.yandexcloud.net/example/videos/$videoId.mp4?X-Amz-Signature=$signature';
+      SharedPreferences.setMockInitialValues({
+        'video.positionMs.$videoId.mp4': 89000,
+      });
+      final prefs = await SharedPreferences.getInstance();
+      http.Response json(Object v) =>
+          http.Response.bytes(utf8.encode(jsonEncode(v)), 200);
+      final client = MockClient((req) async {
+        if (req.url.path.endsWith('/chats')) {
+          return json([
+            {'id': 'library', 'title': 'Курс фотографии', 'folder': 'Обучение'},
+            {'id': 'other', 'title': 'Звук и ритм', 'folder': 'Обучение'},
+          ]);
+        }
+        if (req.url.path.endsWith('/videos')) {
+          return json([
+            {
+              'id': videoId,
+              'title': 'Мягкий и жёсткий свет',
+              'description': 'Урок о свете',
+              'bytes': 123,
+            },
+          ]);
+        }
+        return json({'url': url});
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: mediaTheme(Brightness.light),
+          home: VideoLibrary(
+            origin: Uri.parse('https://example.org'),
+            client: client,
+            prefs: prefs,
+            onConnect: () {},
+            onAbout: () {},
+            toggleTheme: () {},
+            updateAvailable: false,
+            version: '0.1.9',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Курс фотографии'), findsNWidgets(2));
+      await tester.tap(find.text('В план'));
+      await tester.pumpAndSettle();
+      expect(prefs.getStringList('plannedVideos'), [videoId]);
+      await tester.tap(find.text('Мой план'));
+      await tester.pumpAndSettle();
+      expect(find.byType(VideoCover), findsOneWidget);
+      await tester.tap(find.text('Отметить пройденным'));
+      await tester.pumpAndSettle();
+      expect(prefs.getStringList('plannedVideos'), isEmpty);
+      await tester.tap(find.text('Пройденные'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('На повторение'));
+      await tester.pumpAndSettle();
+      expect(prefs.getStringList('plannedVideos'), [videoId]);
+      await tester.tap(find.text('Обучение').first);
+      await tester.pumpAndSettle();
+      await tester.timedDrag(
+        find.text('Звук и ритм'),
+        const Offset(0, -63),
+        const Duration(milliseconds: 600),
+      );
+      await tester.pumpAndSettle();
+      expect(prefs.getStringList('chatOrder'), ['other', 'library']);
+      await tester.tap(find.text('Звук и ритм'));
+      await tester.pumpAndSettle();
+      expect(find.text('В этом чате пока нет записей'), findsOneWidget);
+      await tester.tap(find.text('Курс фотографии'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(VideoCover));
+      await tester.pumpAndSettle();
+      expect(find.text('01:29'), findsOneWidget);
+      final original = player.events;
+      final dock = find.byType(S3Player);
+      double width() => tester.getSize(dock).width;
+      expect(width(), closeTo(520, 1));
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pump();
+      expect(player.playing, isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pumpAndSettle();
+      expect(player.position, const Duration(seconds: 99));
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+      await tester.pumpAndSettle();
+      expect(width(), 1440);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(width(), closeTo(520, 1));
+      final handle = find.byKey(const ValueKey('resize-player'));
+      await tester.drag(handle, const Offset(-180, 0));
+      await tester.pumpAndSettle();
+      expect(width(), greaterThan(620));
+      await tester.sendKeyEvent(LogicalKeyboardKey.home);
+      await tester.pumpAndSettle();
+      expect(width(), closeTo(360, 1));
+      await tester.sendKeyEvent(LogicalKeyboardKey.end);
+      await tester.pumpAndSettle();
+      expect(width(), closeTo(1068, 1));
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(prefs.getDouble('playerPanelWidth'), 520);
+      tester.view.physicalSize = const Size(760, 540);
+      await tester.pumpAndSettle();
+      expect(width(), closeTo(450, 1));
+      expect(player.events, same(original));
+      await tester.tap(find.byTooltip('Закрыть'));
+      await tester.pumpAndSettle();
+      expect(dock, findsNothing);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).focusNode!.hasFocus,
+        isTrue,
+      );
+      await tester.enterText(find.byType(TextField), 'Другое');
+      await tester.pumpAndSettle();
+      expect(find.text('Записи не найдены'), findsOneWidget);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyO);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(Dialog, 'Добавить запись'), findsOneWidget);
+      await tester.tap(find.byTooltip('Назад'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Настройки  ⌘,'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Папки'));
+      await tester.pumpAndSettle();
+      expect(find.byType(ReorderableListView), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+      debugDefaultTargetPlatformOverride = null;
+    },
+  );
 
   testWidgets(
     'a chat recording restores its position and accepts a timed note on a small phone',
@@ -308,12 +467,23 @@ void main() {
       await tap(find.text('Сохранить'));
       expect(player.position.inSeconds, 89);
       expect(find.text('0:03–0:08'), findsOneWidget);
+      ChapterTrack track() =>
+          SliderTheme.of(tester.element(find.byType(Slider))).trackShape!
+              as ChapterTrack;
+      expect(track().timeline.titleAt(4000), 'Движение');
+      await tap(find.byTooltip('Поделиться фрагментом'));
+      expect(
+        find.text('mediaknowledge://video/$videoId?start=3000&end=8000'),
+        findsOneWidget,
+      );
+      await tap(find.byTooltip('Закрыть').last);
       await tap(find.byTooltip('Редактировать фрагмент'));
       await fill(2, 'Не сохранять правки');
       await tap(find.byTooltip('Закрыть').last);
       await tap(find.text('Не сохранять'));
       expect(find.text('Движение'), findsOneWidget);
       await tap(find.byTooltip('На весь экран'));
+      expect(track().timeline.titleAt(4000), 'Движение');
       await tap(find.byTooltip('Фрагменты'));
       await tap(find.text('Движение'));
       expect(player.position.inSeconds, 3);

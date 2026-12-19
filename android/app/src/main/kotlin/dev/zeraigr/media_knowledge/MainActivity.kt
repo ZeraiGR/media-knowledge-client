@@ -26,6 +26,17 @@ import java.io.IOException
 import kotlin.concurrent.thread
 
 class MainActivity : FlutterActivity() {
+    private var links: MethodChannel? = null
+    private var pendingLink: String? = null
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.action == Intent.ACTION_VIEW && intent.data?.scheme == "mediaknowledge") {
+            pendingLink = intent.dataString
+            links?.invokeMethod("incoming", null)
+        }
+    }
+
     private var videoResult: MethodChannel.Result? = null
     private var videoChannel: MethodChannel? = null
 
@@ -43,6 +54,33 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
+        if (intent.action == Intent.ACTION_VIEW) pendingLink = intent.dataString
+        links = MethodChannel(messenger, "media_knowledge/links")
+        links?.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "take" -> {
+                    result.success(pendingLink)
+                    pendingLink = null
+                }
+                "share" -> {
+                    val text = call.arguments as? String
+                    if (text == null) {
+                        result.error("invalid", null, null)
+                    } else {
+                        try {
+                            startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, text)
+                            }, "Поделиться"))
+                            result.success(null)
+                        } catch (_: Exception) {
+                            result.error("unavailable", null, null)
+                        }
+                    }
+                }
+                else -> result.notImplemented()
+            }
+        }
         videoChannel = MethodChannel(messenger, "media_knowledge/video")
         videoChannel?.setMethodCallHandler { call, result ->
             when {

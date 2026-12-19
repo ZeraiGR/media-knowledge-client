@@ -11,7 +11,8 @@ Future<File?> videoPreview(
   VideoPreview kind,
   Future<String?> Function() source,
 ) {
-  if (!Platform.isAndroid || !RegExp(r'^[a-f0-9]{32}$').hasMatch(id)) {
+  if ((!Platform.isAndroid && !Platform.isMacOS) ||
+      !RegExp(r'^[a-f0-9]{32}$').hasMatch(id)) {
     return Future.value();
   }
   final key = '${kind.name}-$id.jpg';

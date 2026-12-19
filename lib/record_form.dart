@@ -487,3 +487,80 @@ class _DropBorder extends CustomPainter {
   @override
   bool shouldRepaint(_DropBorder oldDelegate) => oldDelegate.color != color;
 }
+
+Future<VideoEntry?> editRecording(
+  BuildContext context,
+  LibraryApi api,
+  VideoEntry item,
+) {
+  var title = item.title, description = item.description;
+  String? error;
+  bool busy = false;
+  return panel<VideoEntry>(
+    context,
+    'Редактировать запись',
+    StatefulBuilder(
+      builder: (ctx, update) => PopScope(
+        canPop: !busy,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const FieldLabel('Название'),
+            TextFormField(
+              initialValue: title,
+              maxLength: 180,
+              enabled: !busy,
+              onChanged: (v) => update(() => title = v),
+            ),
+            const SizedBox(height: 14),
+            const FieldLabel('Описание'),
+            TextFormField(
+              initialValue: description,
+              maxLength: 600,
+              maxLines: 4,
+              enabled: !busy,
+              onChanged: (v) => update(() => description = v),
+            ),
+            const SizedBox(height: 16),
+            if (error != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Text(
+                  error!,
+                  style: TextStyle(color: Theme.of(ctx).colorScheme.error),
+                ),
+              ),
+            FilledButton(
+              onPressed: busy || title.trim().isEmpty
+                  ? null
+                  : () async {
+                      update(() {
+                        busy = true;
+                        error = null;
+                      });
+                      try {
+                        final entry = await api.editVideo(
+                          item.id,
+                          title.trim(),
+                          description.trim(),
+                        );
+                        if (ctx.mounted) Navigator.pop(ctx, entry);
+                      } catch (e) {
+                        if (ctx.mounted) {
+                          update(() {
+                            busy = false;
+                            error = e is LibraryError
+                                ? e.message
+                                : 'Не удалось сохранить. Проверьте соединение.';
+                          });
+                        }
+                      }
+                    },
+              child: Text(busy ? 'Сохраняем…' : 'Сохранить'),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}

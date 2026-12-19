@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'updates.dart';
 import 'library.dart';
 import 's3_player.dart';
+import 'record_links.dart';
 
 import 'design.dart';
 import 'settings.dart';
@@ -181,6 +182,7 @@ class _MediaKnowledgeAppState extends State<MediaKnowledgeApp>
   Widget build(BuildContext context) => MaterialApp(
     title: 'Media Knowledge',
     debugShowCheckedModeBanner: false,
+    navigatorObservers: [playbackRoutes],
     theme: mediaTheme(Brightness.light),
     darkTheme: mediaTheme(Brightness.dark),
     themeMode: _dark == null
@@ -242,6 +244,7 @@ class _MediaKnowledgeAppState extends State<MediaKnowledgeApp>
     }
     return VideoLibrary(
       key: ValueKey(origin),
+      version: _packageInfo?.version,
       origin: origin,
       client: _client,
       prefs: prefs,

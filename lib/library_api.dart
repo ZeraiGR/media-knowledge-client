@@ -27,6 +27,13 @@ class VideoEntry {
     this.chatId = 'library',
     this.description = '',
   });
+  factory VideoEntry.fromJson(Map<String, dynamic> row) => VideoEntry(
+    row['id'],
+    row['title'],
+    row['bytes'],
+    chatId: row['chatId'] ?? 'library',
+    description: row['description'] ?? '',
+  );
   final String id;
   final String title;
   final int bytes;
@@ -92,6 +99,13 @@ class LibraryApi {
         'Проверьте, что в Tailscale выбран аккаунт владельца медиатеки.',
       );
     }
+    if ((res.statusCode == 404 || res.statusCode == 405) &&
+        verb == 'POST' &&
+        RegExp(r'^videos/[a-f0-9]{32}$').hasMatch(path)) {
+      throw const LibraryError(
+        'Запись недоступна или сервер ещё не поддерживает редактирование.',
+      );
+    }
     if (res.statusCode == 204) return null;
     if (res.statusCode != 200) {
       throw const LibraryError(
@@ -120,16 +134,24 @@ class LibraryApi {
 
   Future<List<VideoEntry>> list() async {
     final rows = await _request('GET', 'videos') as List;
-    return [
-      for (final row in rows)
-        VideoEntry(
-          row['id'] as String,
-          row['title'] as String,
-          row['bytes'] as int,
-          chatId: row['chatId'] ?? 'library',
-          description: row['description'] ?? '',
-        ),
-    ];
+    return [for (final row in rows) VideoEntry.fromJson(row)];
+  }
+
+  Future<VideoEntry> editVideo(
+    String id,
+    String title,
+    String description,
+  ) async {
+    final result = VideoEntry.fromJson(
+      await _request('POST', 'videos/$id', {
+        'title': title,
+        'description': description,
+      }),
+    );
+    if (result.id != id) {
+      throw const LibraryError('Не удалось подтвердить изменение записи.');
+    }
+    return result;
   }
 
   Future<String> playback(String id) async {

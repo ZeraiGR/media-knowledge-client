@@ -196,7 +196,7 @@ Future<bool> confirmDiscard(
             ],
           ),
         ),
-        bottom: true,
+        bottom: Theme.of(context).platform != TargetPlatform.macOS,
       ) ==
       true;
 }
@@ -207,12 +207,14 @@ class Preference extends StatelessWidget {
     this.label,
     this.action, {
     this.arrow = true,
+    this.leading,
     super.key,
   });
   final IconData icon;
   final String label;
   final VoidCallback action;
   final bool arrow;
+  final Widget? leading;
   @override
   Widget build(BuildContext context) => InkWell(
     onTap: action,
@@ -221,7 +223,7 @@ class Preference extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
       child: Row(
         children: [
-          Icon(icon, size: 18),
+          leading ?? Icon(icon, size: 18),
           const SizedBox(width: 12),
           Expanded(child: Text(label, style: const TextStyle(fontSize: 14))),
           if (arrow) const Icon(LucideIcons.chevronRight, size: 16),

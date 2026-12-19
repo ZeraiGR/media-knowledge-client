@@ -1,5 +1,8 @@
 import 'dart:io';
+import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_slidable/flutter_slidable.dart';
 import 'package:http/http.dart' as http;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -8,8 +11,11 @@ import 'chat_forms.dart';
 import 'design.dart';
 import 'library_api.dart';
 import 'record_form.dart';
+import 'record_links.dart';
 import 's3_player.dart';
 import 'video_previews.dart';
+
+part 'desktop_library.dart';
 
 class VideoLibrary extends StatefulWidget {
   const VideoLibrary({
@@ -21,7 +27,9 @@ class VideoLibrary extends StatefulWidget {
     required this.onAbout,
     required this.toggleTheme,
     required this.updateAvailable,
+    this.version,
   });
+  final String? version;
   final Uri origin;
   final http.Client client;
   final SharedPreferences prefs;
@@ -45,6 +53,13 @@ class _VideoLibraryState extends State<VideoLibrary> {
   List<Chat> chats = [];
   List<VideoEntry> videos = [];
   late String folder;
+  VideoLibrary get config => widget;
+  bool get desktop => defaultTargetPlatform == TargetPlatform.macOS;
+  final searchFocus = FocusNode();
+  VideoEntry? watching;
+  bool fullscreen = false;
+  bool plan = false;
+  late final planned = prefs.getStringList('plannedVideos') ?? [];
   bool managingFolders = false;
   bool settings = false, loading = true;
   Chat? selected;
@@ -54,13 +69,154 @@ class _VideoLibraryState extends State<VideoLibrary> {
   void initState() {
     super.initState();
     folder = folders.first;
+    linkChannel.setMethodCallHandler((call) async {
+      if (call.method == 'incoming') await takeLink();
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) takeLink();
+    });
     load();
   }
 
   @override
   void dispose() {
+    linkChannel.setMethodCallHandler(null);
+    searchFocus.dispose();
     search.dispose();
     super.dispose();
+  }
+
+  late Uint8List? profilePhoto = readPhoto();
+  Uint8List? readPhoto() {
+    final data = prefs.getString('profile.photo');
+    if (data == null) return null;
+    try {
+      return base64Decode(data);
+    } on FormatException {
+      return null;
+    }
+  }
+
+  Widget portrait(double radius) => CircleAvatar(
+    radius: radius,
+    backgroundColor: Theme.of(
+      context,
+    ).colorScheme.onSurface.withValues(alpha: .07),
+    foregroundImage: profilePhoto == null ? null : MemoryImage(profilePhoto!),
+    child: Text(
+      'Я',
+      style: TextStyle(
+        color: Theme.of(context).colorScheme.onSurface,
+        fontSize: 11,
+      ),
+    ),
+  );
+
+  Future<void> profile() async {
+    final result = await panel<(String, Uint8List?)>(
+      context,
+      'Профиль',
+      ProfileForm(prefs.getString('profile') ?? 'Вы', profilePhoto),
+    );
+    if (!mounted || result == null) return;
+    try {
+      final image = result.$2;
+      if (!await prefs.setString('profile', result.$1)) {
+        throw const FileSystemException();
+      }
+      if (image == null) {
+        if (!await prefs.remove('profile.photo')) {
+          throw const FileSystemException();
+        }
+      } else if (!await prefs.setString('profile.photo', base64Encode(image))) {
+        throw const FileSystemException();
+      }
+      if (mounted) setState(() => profilePhoto = image);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Не удалось сохранить профиль.')),
+        );
+      }
+    }
+  }
+
+  Future<String?> editEntry(VideoEntry original) async {
+    final item = videos.where((v) => v.id == original.id).firstOrNull;
+    if (item == null) return null;
+    final result = await editRecording(context, api, item);
+    if (!mounted || result == null) return null;
+    setState(() {
+      videos = [
+        for (final entry in videos) entry.id == result.id ? result : entry,
+      ];
+      if (watching?.id == result.id) watching = result;
+    });
+    return result.title;
+  }
+
+  Future<void> takeLink() async {
+    try {
+      final raw = await linkChannel.invokeMethod<String>('take');
+      if (raw != null && mounted) await follow(raw);
+    } on MissingPluginException {
+      // Paste remains available when the platform does not register URL schemes.
+    }
+  }
+
+  Future<void> pasteLink() async {
+    var raw = '';
+    final value = await panel<String>(
+      context,
+      'Открыть по ссылке',
+      Builder(
+        builder: (ctx) => Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextField(
+              autofocus: true,
+              onChanged: (v) => raw = v,
+              onSubmitted: (v) => Navigator.pop(ctx, v),
+              decoration: const InputDecoration(
+                hintText: 'mediaknowledge://video/…',
+              ),
+            ),
+            const SizedBox(height: 18),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, raw),
+              child: const Text('Открыть'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (mounted && value != null) await follow(value);
+  }
+
+  Future<void> follow(String raw) async {
+    final link = RecordLink.parse(raw);
+    try {
+      if (link == null) throw const LibraryError('Проверьте ссылку на запись.');
+      final entries = await api.list();
+      if (!mounted) return;
+      final item = entries.where((e) => e.id == link.id).firstOrNull;
+      if (item == null) {
+        throw const LibraryError('Запись не найдена в этой медиатеке.');
+      }
+      await openShared(context, link, item.title, () => api.playback(link.id));
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              e is LibraryError
+                  ? e.message
+                  : 'Не удалось открыть ссылку. Проверьте подключение к медиатеке.',
+            ),
+          ),
+        );
+      }
+    }
   }
 
   Future<void> load() async {
@@ -79,6 +235,13 @@ class _VideoLibraryState extends State<VideoLibrary> {
         if (selected != null) {
           selected = chats.where((c) => c.id == selected!.id).firstOrNull;
         }
+        if (desktop) {
+          selected ??= visibleChats('').firstOrNull;
+          if (!videos.any((v) => v.id == watching?.id)) {
+            watching = null;
+            fullscreen = false;
+          }
+        }
       });
     } catch (e) {
       if (mounted) {
@@ -95,10 +258,79 @@ class _VideoLibraryState extends State<VideoLibrary> {
 
   void navigate({Chat? chat, bool preferences = false}) => setState(() {
     search.clear();
+    watching = null;
+    plan = false;
     selected = chat;
     settings = preferences;
     managingFolders = false;
   });
+  void selectFolder(String name) {
+    folder = name;
+    navigate(chat: visibleChats('').firstOrNull);
+  }
+
+  void togglePlan(VideoEntry entry) {
+    setState(() {
+      if (!planned.remove(entry.id)) planned.add(entry.id);
+    });
+    prefs.setStringList('plannedVideos', planned);
+  }
+
+  bool history = false;
+  int? completed(VideoEntry entry) => prefs.getInt('completed.${entry.id}');
+
+  Future<void> completeLesson(VideoEntry entry) async {
+    if (await prefs.setInt(
+          'completed.${entry.id}',
+          DateTime.now().millisecondsSinceEpoch,
+        ) &&
+        mounted &&
+        planned.contains(entry.id)) {
+      togglePlan(entry);
+    }
+  }
+
+  void reorderPlan(List<VideoEntry> entries, int from, int to) {
+    final ids = entries.map((e) => e.id).toList();
+    ids.insert(to, ids.removeAt(from));
+    setState(() {
+      planned
+        ..clear()
+        ..addAll(ids);
+    });
+    prefs.setStringList('plannedVideos', planned);
+  }
+
+  void switchHistory(bool show) => setState(() {
+    history = show;
+    search.clear();
+  });
+
+  void clearSearch() {
+    searchFocus.unfocus();
+    setState(search.clear);
+  }
+
+  void openPlan() {
+    navigate(chat: selected);
+    setState(() {
+      plan = true;
+      history = false;
+    });
+  }
+
+  void toggleSettings() => setState(() {
+    settings = !settings;
+    managingFolders = false;
+  });
+
+  void closePlayer() => setState(() {
+    watching = null;
+    fullscreen = false;
+  });
+
+  void expandPlayer(bool value) => setState(() => fullscreen = value);
+
   Future<void> edit([Chat? old]) async {
     if (loading) return;
     final chat = await panel<Chat>(
@@ -158,7 +390,7 @@ class _VideoLibraryState extends State<VideoLibrary> {
       folder = name;
     });
     prefs.setStringList('folders', folders.toList());
-    navigate();
+    navigate(chat: desktop ? visibleChats('').firstOrNull : null);
   }
 
   Future<void> reorderFolders(int from, int to) async {
@@ -238,19 +470,24 @@ class _VideoLibraryState extends State<VideoLibrary> {
     );
   }
 
+  void reorderChats(List<Chat> visible, int from, int to) {
+    if (from == to ||
+        pins.contains(visible[from].id) != pins.contains(visible[to].id)) {
+      return;
+    }
+    final ids = visible.map((c) => c.id).toList();
+    ids.insert(to, ids.removeAt(from));
+    setState(() {
+      order.removeWhere(ids.contains);
+      order.addAll(ids);
+    });
+    prefs.setStringList('chatOrder', order);
+  }
+
   void actions(Chat chat, List<Chat> visible) {
     final pinned = pins.contains(chat.id);
     final index = visible.indexOf(chat);
-    void move(int delta) {
-      final ids = visible.map((c) => c.id).toList();
-      ids.removeAt(index);
-      ids.insert(index + delta, chat.id);
-      setState(() {
-        order.removeWhere(ids.contains);
-        order.addAll(ids);
-      });
-      prefs.setStringList('chatOrder', order);
-    }
+    void move(int delta) => reorderChats(visible, index, index + delta);
 
     panel<void>(
       context,
@@ -296,10 +533,26 @@ class _VideoLibraryState extends State<VideoLibrary> {
 
   Future<void> add() async {
     final chat = selected!;
-    final entry = await Navigator.push<VideoEntry>(
-      context,
-      MaterialPageRoute(builder: (_) => RecordForm(api, chat)),
-    );
+    final entry = desktop
+        ? await showDialog<VideoEntry>(
+            context: context,
+            barrierDismissible: false,
+            builder: (_) => Dialog(
+              clipBehavior: Clip.antiAlias,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: SizedBox(
+                width: 600,
+                height: 620,
+                child: RecordForm(api, chat),
+              ),
+            ),
+          )
+        : await Navigator.push<VideoEntry>(
+            context,
+            MaterialPageRoute(builder: (_) => RecordForm(api, chat)),
+          );
     if (!mounted || entry == null) return;
     setState(() {
       search.clear();
@@ -308,11 +561,16 @@ class _VideoLibraryState extends State<VideoLibrary> {
   }
 
   void play(VideoEntry item) {
+    if (desktop) {
+      setState(() => watching = item);
+      return;
+    }
     Navigator.push(
       context,
       MaterialPageRoute(
         builder: (_) => S3Player(
           videoId: item.id,
+          editRecording: () => editEntry(item),
           title: item.title,
           requestLink: () => api.playback(item.id),
           onChats: () => navigate(),
@@ -324,6 +582,7 @@ class _VideoLibraryState extends State<VideoLibrary> {
 
   @override
   Widget build(BuildContext context) {
+    if (desktop) return _DesktopLibrary(this);
     final chat = selected;
     return PopScope(
       canPop: !settings && chat == null,
@@ -439,15 +698,13 @@ class _VideoLibraryState extends State<VideoLibrary> {
           ),
         ),
         const SizedBox(height: 21),
-        Preference(LucideIcons.userRound, 'Профиль', () async {
-          final name = await editName(
-            context,
-            'Профиль',
-            prefs.getString('profile') ?? 'Вы',
-            'Сохранить',
-          );
-          if (name != null) await prefs.setString('profile', name);
-        }),
+        Preference(
+          LucideIcons.userRound,
+          'Профиль',
+          profile,
+          leading: profilePhoto == null ? null : portrait(15),
+        ),
+        Preference(LucideIcons.link, 'Открыть по ссылке', pasteLink),
         Preference(
           LucideIcons.folder,
           'Папки',
@@ -511,11 +768,16 @@ class _VideoLibraryState extends State<VideoLibrary> {
     );
     return TextField(
       controller: search,
+      focusNode: searchFocus,
       onChanged: (_) => setState(() {}),
       style: const TextStyle(fontSize: 13, height: 1.25),
       decoration: InputDecoration(
         contentPadding: EdgeInsets.symmetric(
-          vertical: inRoom ? 6 : 10,
+          vertical: desktop
+              ? 10
+              : inRoom
+              ? 6
+              : 10,
           horizontal: 9,
         ),
         isDense: true,
@@ -543,9 +805,7 @@ class _VideoLibraryState extends State<VideoLibrary> {
     );
   }
 
-  Widget rooms() {
-    final colors = Theme.of(context).colorScheme;
-    final query = search.text.toLowerCase().trim();
+  List<Chat> visibleChats(String query) {
     final visible = chats
         .where(
           (c) => query.isEmpty
@@ -565,6 +825,13 @@ class _VideoLibraryState extends State<VideoLibrary> {
           ? -1
           : 1,
     );
+    return visible;
+  }
+
+  Widget rooms() {
+    final colors = Theme.of(context).colorScheme;
+    final query = search.text.toLowerCase().trim();
+    final visible = visibleChats(query);
     return Column(
       children: [
         Padding(
@@ -737,6 +1004,145 @@ class _VideoLibraryState extends State<VideoLibrary> {
     );
   }
 
+  Widget recordingCard(VideoEntry e, {int? dragIndex}) {
+    final colors = Theme.of(context).colorScheme;
+    return Material(
+      color: colors.surface,
+      shape: RoundedRectangleBorder(
+        side: BorderSide(color: colors.outlineVariant),
+        borderRadius: const BorderRadius.all(
+          Radius.circular(16),
+        ).copyWith(topLeft: const Radius.circular(4)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => play(e),
+        child: Padding(
+          padding: EdgeInsets.all(desktop ? 18 : 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  if (profilePhoto != null) ...[
+                    portrait(12),
+                    const SizedBox(width: 8),
+                  ],
+                  Expanded(
+                    child: Text(
+                      prefs.getString('profile') ?? 'Вы',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: colors.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              VideoCover(key: ValueKey(e.id), id: e.id, api: api),
+              const SizedBox(height: 12),
+              Text(
+                e.title,
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                  height: 1.3,
+                ),
+              ),
+              if (e.description.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(
+                    e.description,
+                    style: const TextStyle(fontSize: 13, height: 1.6),
+                  ),
+                ),
+              Row(
+                children: [
+                  IconButton(
+                    tooltip: 'Поделиться записью',
+                    onPressed: () => showSharing(
+                      context,
+                      id: e.id,
+                      title: e.title,
+                      prefs: prefs,
+                      playback: () => api.playback(e.id),
+                    ),
+                    icon: const Icon(LucideIcons.share2, size: 16),
+                  ),
+                  IconButton(
+                    tooltip: 'Редактировать запись',
+                    onPressed: () => editEntry(e),
+                    icon: const Icon(LucideIcons.pencil, size: 16),
+                  ),
+                  if (desktop)
+                    Expanded(
+                      child: Wrap(
+                        alignment: WrapAlignment.end,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          if (dragIndex != null)
+                            ReorderableDragStartListener(
+                              index: dragIndex,
+                              child: const MouseRegion(
+                                cursor: SystemMouseCursors.grab,
+                                child: Padding(
+                                  padding: EdgeInsets.all(10),
+                                  child: Icon(
+                                    LucideIcons.gripVertical,
+                                    size: 16,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          if (plan && !history)
+                            TextButton(
+                              onPressed: () => completeLesson(e),
+                              child: Text(
+                                completed(e) == null
+                                    ? 'Отметить пройденным'
+                                    : 'Отметить повторение',
+                              ),
+                            )
+                          else if (completed(e) case final int time)
+                            Text(
+                              'Пройдено · ${MaterialLocalizations.of(context).formatShortDate(DateTime.fromMillisecondsSinceEpoch(time))}',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: colors.onSurfaceVariant,
+                              ),
+                            ),
+                          TextButton.icon(
+                            onPressed: () => togglePlan(e),
+                            icon: Icon(
+                              planned.contains(e.id)
+                                  ? LucideIcons.check
+                                  : LucideIcons.listPlus,
+                              size: 15,
+                            ),
+                            label: Text(
+                              planned.contains(e.id)
+                                  ? 'В плане'
+                                  : completed(e) == null
+                                  ? 'В план'
+                                  : 'На повторение',
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget conversation(Chat chat) {
     final colors = Theme.of(context).colorScheme;
     final query = search.text.trim().toLowerCase();
@@ -828,56 +1234,7 @@ class _VideoLibraryState extends State<VideoLibrary> {
                     );
                   }
                   final e = entries[i];
-                  return Material(
-                    color: colors.surface,
-                    shape: RoundedRectangleBorder(
-                      side: BorderSide(color: colors.outlineVariant),
-                      borderRadius: const BorderRadius.all(
-                        Radius.circular(16),
-                      ).copyWith(topLeft: const Radius.circular(4)),
-                    ),
-                    clipBehavior: Clip.antiAlias,
-                    child: InkWell(
-                      onTap: () => play(e),
-                      child: Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            Text(
-                              prefs.getString('profile') ?? 'Вы',
-                              style: TextStyle(
-                                fontSize: 11,
-                                color: colors.onSurfaceVariant,
-                              ),
-                            ),
-                            const SizedBox(height: 12),
-                            VideoCover(key: ValueKey(e.id), id: e.id, api: api),
-                            const SizedBox(height: 12),
-                            Text(
-                              e.title,
-                              style: const TextStyle(
-                                fontSize: 15,
-                                fontWeight: FontWeight.w700,
-                                height: 1.3,
-                              ),
-                            ),
-                            if (e.description.isNotEmpty)
-                              Padding(
-                                padding: const EdgeInsets.only(top: 8),
-                                child: Text(
-                                  e.description,
-                                  style: const TextStyle(
-                                    fontSize: 13,
-                                    height: 1.6,
-                                  ),
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  );
+                  return recordingCard(e);
                 },
               ),
             ),
@@ -906,7 +1263,7 @@ class _VideoCoverState extends State<VideoCover> {
   Widget build(BuildContext context) => ClipRRect(
     borderRadius: BorderRadius.circular(8),
     child: AspectRatio(
-      aspectRatio: 2.22,
+      aspectRatio: defaultTargetPlatform == TargetPlatform.macOS ? 3.4 : 2.22,
       child: Stack(
         fit: StackFit.expand,
         children: [

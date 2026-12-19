@@ -63,7 +63,11 @@ Future<Map<String, dynamic>?> editFragment(
       (total > 60000 ? total : (start + 5000).clamp(0, total));
   final title = original?['name'] as String? ?? '';
   final draft = _Draft(clipTime(start), clipTime(end), title);
-  final frames = videoPreview(id, VideoPreview.strip, frameSource);
+  final frames = videoPreview(
+    id,
+    VideoPreview.strip,
+    frameSource,
+  ).timeout(const Duration(seconds: 30), onTimeout: () => null);
   await pause();
   while (true) {
     if (!context.mounted) return null;
@@ -71,7 +75,7 @@ Future<Map<String, dynamic>?> editFragment(
       context,
       original == null ? 'Новый фрагмент' : 'Редактировать фрагмент',
       _Editor(draft, player, play, pause, frames, total),
-      bottom: true,
+      bottom: Theme.of(context).platform != TargetPlatform.macOS,
     );
     await pause();
     if (saved == true) {

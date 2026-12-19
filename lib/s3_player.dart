@@ -9,6 +9,8 @@ import 'package:video_player/video_player.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'design.dart';
 import 'record_notes.dart';
+import 'record_timeline.dart';
+import 'record_links.dart';
 import 'fragment_editor.dart';
 
 Uri? storageUri(String input, {String? videoId}) {
@@ -63,21 +65,27 @@ class S3Player extends StatefulWidget {
   const S3Player({
     super.key,
     this.requestLink,
+    this.editRecording,
     this.videoId,
+    this.onClose,
+    this.onFullscreen,
     this.onChats,
     this.onSettings,
     this.title = 'Тестовая запись',
   });
   final Future<String> Function()? requestLink;
   final String? videoId;
-  final VoidCallback? onChats, onSettings;
+  final Future<String?> Function()? editRecording;
+  final VoidCallback? onChats, onSettings, onClose;
+  final ValueChanged<bool>? onFullscreen;
   final String title;
 
   @override
   State<S3Player> createState() => _S3PlayerState();
 }
 
-class _S3PlayerState extends State<S3Player> with WidgetsBindingObserver {
+class _S3PlayerState extends State<S3Player>
+    with WidgetsBindingObserver, RouteAware {
   final _input = TextEditingController();
   static const _stallLimit = Duration(seconds: 12);
   Timer? _stall;
@@ -93,13 +101,46 @@ class _S3PlayerState extends State<S3Player> with WidgetsBindingObserver {
   bool _saveFailed = false;
   static const _platform = MethodChannel('media_knowledge/video');
   bool _fullscreen = false;
+  bool get docked => widget.onClose != null;
+  final _focus = FocusNode();
   bool _pip = false;
   bool _pipAvailable = false;
   bool _editing = false;
   bool _previewFailed = false;
   int? _stopMs;
   int _playRequest = 0;
-  int _tab = 0;
+  String? _updatedTitle;
+  String get _title => docked ? widget.title : (_updatedTitle ?? widget.title);
+  int? _tab;
+  Future<void> _editRecording() async {
+    await _pauseClip();
+    if (!mounted) return;
+    final title = await widget.editRecording!();
+    if (mounted && title != null) setState(() => _updatedTitle = title);
+  }
+
+  Future<void> _share(Annotation? clip) async {
+    await _pauseClip();
+    if (!mounted || _player == null) return;
+    await showSharing(
+      context,
+      id: widget.videoId!,
+      title: _title,
+      prefs: _prefs!,
+      position: _player!.value.position.inMilliseconds,
+      fragment: clip,
+      playback: widget.requestLink ?? () async => _player!.dataSource,
+    );
+  }
+
+  RecordTimeline? _timeline;
+  void _reloadTimeline() {
+    if (widget.videoId == null) return;
+    _timeline = RecordTimeline(
+      annotations(_prefs!, widget.videoId!),
+      _player!.value.duration.inMilliseconds,
+    );
+  }
 
   bool _controlsVisible = true;
   Timer? _hideControls;
@@ -121,7 +162,30 @@ class _S3PlayerState extends State<S3Player> with WidgetsBindingObserver {
         if (mounted) setState(() => _pipAvailable = ok == true);
       });
     }
+    if (docked) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _focus.requestFocus();
+        _platform.setMethodCallHandler((call) async {
+          if (mounted && call.method == 'exitFullscreen' && _fullscreen) {
+            _setFullscreen(false);
+          }
+        });
+      });
+    }
     if (widget.requestLink != null) _open();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final route = ModalRoute.of(context);
+    if (route is PageRoute) playbackRoutes.subscribe(this, route);
+  }
+
+  @override
+  void didPushNext() {
+    if (_wantsPlay && !_loading) _pauseClip();
   }
 
   Future<void> _open({bool automatic = false}) async {
@@ -157,6 +221,7 @@ class _S3PlayerState extends State<S3Player> with WidgetsBindingObserver {
       final player = _player = VideoPlayerController.networkUrl(uri);
       await player.initialize().timeout(const Duration(seconds: 25));
       if (!mounted) return;
+      _reloadTimeline();
       if (_key != key) {
         _key = key;
         _position = resumePoint(_prefs!.getInt(key), player.value.duration);
@@ -349,10 +414,10 @@ class _S3PlayerState extends State<S3Player> with WidgetsBindingObserver {
   }
 
   Future<void> _listClips() async {
-    final rows =
-        (_prefs!.getStringList('video.annotations.${widget.videoId}') ?? [])
-            .map((item) => jsonDecode(item) as Map<String, dynamic>)
-            .where((e) => e['tab'] == 2);
+    final rows = annotations(
+      _prefs!,
+      widget.videoId!,
+    ).where((e) => e['tab'] == 2);
     final clip = await panel<Map<String, dynamic>>(
       context,
       'Фрагменты',
@@ -462,12 +527,18 @@ class _S3PlayerState extends State<S3Player> with WidgetsBindingObserver {
 
   void _setFullscreen(bool value) {
     setState(() => _fullscreen = value);
+    widget.onFullscreen?.call(value);
+    if (docked) _focus.requestFocus();
     _showControls();
     _systemBars(value);
   }
 
   void _systemBars(bool fullscreen) {
-    if (Platform.isAndroid) {
+    if (docked) {
+      _platform
+          .invokeMethod<void>('fullscreen', fullscreen)
+          .onError<MissingPluginException>((_, _) {});
+    } else if (Platform.isAndroid) {
       const MethodChannel(
         'media_knowledge/video',
       ).invokeMethod<void>('fullscreen', fullscreen);
@@ -481,7 +552,9 @@ class _S3PlayerState extends State<S3Player> with WidgetsBindingObserver {
   @override
   void dispose() {
     _hideControls?.cancel();
-    if (Platform.isAndroid && widget.videoId != null) {
+    playbackRoutes.unsubscribe(this);
+    _focus.dispose();
+    if (docked || (Platform.isAndroid && widget.videoId != null)) {
       _platform.setMethodCallHandler(null);
     }
     if (_fullscreen) _systemBars(false);
@@ -494,6 +567,53 @@ class _S3PlayerState extends State<S3Player> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
+    final body = _body();
+    if (!docked) return body;
+    final player = _player;
+    void skip(int seconds) {
+      if (player == null) return;
+      _stopMs = null;
+      _showControls();
+      _seek(
+        (player.value.position.inMilliseconds + seconds * 1000)
+            .clamp(0, player.value.duration.inMilliseconds)
+            .toDouble(),
+      );
+    }
+
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.escape): () {
+          if (_fullscreen) {
+            _setFullscreen(false);
+          } else {
+            widget.onClose!();
+          }
+        },
+        if (player != null && !_loading && !_editing) ...{
+          const SingleActivator(
+            LogicalKeyboardKey.space,
+            includeRepeats: false,
+          ): _toggle,
+          const SingleActivator(LogicalKeyboardKey.arrowLeft): () => skip(-10),
+          const SingleActivator(LogicalKeyboardKey.arrowRight): () => skip(10),
+          const SingleActivator(
+            LogicalKeyboardKey.keyM,
+            includeRepeats: false,
+          ): () =>
+              player.setVolume(player.value.volume == 0 ? 1 : 0),
+          const SingleActivator(
+            LogicalKeyboardKey.keyF,
+            includeRepeats: false,
+          ): () =>
+              _setFullscreen(!_fullscreen),
+        },
+      },
+      child: Focus(autofocus: true, focusNode: _focus, child: body),
+    );
+  }
+
+  Widget _body() {
     final player = _player;
     if (_pip && player != null) {
       return ColoredBox(
@@ -526,7 +646,8 @@ class _S3PlayerState extends State<S3Player> with WidgetsBindingObserver {
         player != null &&
         _error == null &&
         !_loading &&
-        (MediaQuery.orientationOf(context) == Orientation.portrait ||
+        (docked ||
+            MediaQuery.orientationOf(context) == Orientation.portrait ||
             _editing)) {
       return _record(player);
     }
@@ -552,7 +673,17 @@ class _S3PlayerState extends State<S3Player> with WidgetsBindingObserver {
       );
     }
     return Scaffold(
-      appBar: AppBar(title: Text(widget.title)),
+      appBar: AppBar(
+        title: Text(_title),
+        actions: [
+          if (docked)
+            IconButton(
+              tooltip: 'Закрыть',
+              onPressed: widget.onClose,
+              icon: const Icon(LucideIcons.x),
+            ),
+        ],
+      ),
       body: Center(
         child: Padding(
           padding: const EdgeInsets.all(20),
@@ -631,7 +762,7 @@ class _S3PlayerState extends State<S3Player> with WidgetsBindingObserver {
         toolbarHeight: 60,
         titleSpacing: 20,
         title: Text(
-          widget.title,
+          _title,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: const TextStyle(fontSize: 13),
@@ -639,21 +770,23 @@ class _S3PlayerState extends State<S3Player> with WidgetsBindingObserver {
         actions: [
           IconButton(
             tooltip: 'Закрыть',
-            onPressed: () => Navigator.pop(context),
+            onPressed: widget.onClose ?? () => Navigator.pop(context),
             icon: const Icon(LucideIcons.x, size: 20),
           ),
           const SizedBox(width: 16),
         ],
       ),
-      bottomNavigationBar: ChatNav(
-        onChats: () => leave(widget.onChats),
-        onSettings: () => leave(widget.onSettings),
-      ),
+      bottomNavigationBar: docked
+          ? null
+          : ChatNav(
+              onChats: () => leave(widget.onChats),
+              onSettings: () => leave(widget.onSettings),
+            ),
       body: SafeArea(
         child: Column(
           children: [
             Flexible(
-              flex: 5,
+              flex: docked ? 8 : 5,
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(28),
                 child: AspectRatio(
@@ -668,7 +801,7 @@ class _S3PlayerState extends State<S3Player> with WidgetsBindingObserver {
               flex: 6,
               child: RecordNotes(
                 id: widget.videoId!,
-                title: widget.title,
+                title: _title,
                 prefs: _prefs!,
                 position: () => player.value.position,
                 seek: (ms) {
@@ -676,7 +809,11 @@ class _S3PlayerState extends State<S3Player> with WidgetsBindingObserver {
                   _seek(ms);
                 },
                 editClip: _editClip,
+                share: _share,
+                onEdit: widget.editRecording == null ? null : _editRecording,
                 playClip: _playClip,
+                duration: player.value.duration.inMilliseconds,
+                onChanged: () => setState(_reloadTimeline),
                 initialTab: _tab,
                 onTab: (value) => _tab = value,
               ),
@@ -706,6 +843,32 @@ class _S3PlayerState extends State<S3Player> with WidgetsBindingObserver {
         final pos = _drag ?? value.position.inMilliseconds.toDouble();
         final end = value.duration.inMilliseconds.toDouble();
         final controls = !_editing && _controlsVisible;
+        final segmented = _timeline?.isEmpty == false;
+        final slider = SliderTheme(
+          data: SliderTheme.of(context).copyWith(
+            trackHeight: 4,
+            trackShape: segmented ? ChapterTrack(_timeline!) : null,
+            thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 4),
+          ),
+          child: Slider(
+            semanticFormatterCallback: (value) => [
+              _time(Duration(milliseconds: value.round())),
+              ?_timeline?.titleAt(value),
+            ].join(' · '),
+            thumbColor: const Color(0xffffbe5c),
+            activeColor: Colors.white,
+            inactiveColor: Colors.white38,
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            value: pos.clamp(0, end),
+            max: end,
+            onChanged: _seeking ? null : (ms) => setState(() => _drag = ms),
+            onChangeEnd: (ms) {
+              _stopMs = null;
+              _seek(ms);
+              _showControls();
+            },
+          ),
+        );
         Widget skip(int seconds) => IconButton.filled(
           tooltip: seconds < 0 ? 'Назад на 10 секунд' : 'Вперёд на 10 секунд',
           onPressed: _seeking
@@ -721,7 +884,11 @@ class _S3PlayerState extends State<S3Player> with WidgetsBindingObserver {
           icon: Icon(seconds < 0 ? Icons.replay_10 : Icons.forward_10),
         );
         return Listener(
-          onPointerDown: (_) => _hideControls?.cancel(),
+          onPointerHover: docked ? (_) => _showControls() : null,
+          onPointerDown: (_) {
+            if (docked) _focus.requestFocus();
+            _hideControls?.cancel();
+          },
           onPointerUp: (_) => _scheduleControlsHide(),
           onPointerCancel: (_) => _scheduleControlsHide(),
           child: Stack(
@@ -730,6 +897,9 @@ class _S3PlayerState extends State<S3Player> with WidgetsBindingObserver {
               GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTap: _editing ? null : _toggleControls,
+                onDoubleTap: docked && !_editing
+                    ? () => _setFullscreen(!_fullscreen)
+                    : null,
                 child: Center(
                   child: AspectRatio(
                     aspectRatio: value.aspectRatio,
@@ -741,12 +911,12 @@ class _S3PlayerState extends State<S3Player> with WidgetsBindingObserver {
                 const Center(
                   child: CircularProgressIndicator(color: Colors.white),
                 )
-              else if (controls)
+              else if (controls && (!docked || _fullscreen || !_wantsPlay))
                 Center(
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      skip(-10),
+                      if (!docked || _fullscreen) skip(-10),
                       const SizedBox(width: 8),
                       IconButton.filled(
                         onPressed: _toggle,
@@ -763,11 +933,11 @@ class _S3PlayerState extends State<S3Player> with WidgetsBindingObserver {
                         ),
                       ),
                       const SizedBox(width: 8),
-                      skip(10),
+                      if (!docked || _fullscreen) skip(10),
                     ],
                   ),
                 ),
-              if (controls)
+              if (controls && (!docked || _fullscreen))
                 Positioned(
                   top: 8,
                   right: 8,
@@ -787,6 +957,16 @@ class _S3PlayerState extends State<S3Player> with WidgetsBindingObserver {
                                 LucideIcons.listVideo,
                                 size: 17,
                                 color: Colors.white,
+                              ),
+                            ),
+                          if (_fullscreen && widget.videoId != null)
+                            IconButton(
+                              tooltip: 'Поделиться записью',
+                              onPressed: () => _share(null),
+                              icon: const Icon(
+                                LucideIcons.share2,
+                                color: Colors.white,
+                                size: 16,
                               ),
                             ),
                           if (Platform.isAndroid)
@@ -823,97 +1003,104 @@ class _S3PlayerState extends State<S3Player> with WidgetsBindingObserver {
                   child: Material(
                     color: Colors.black45,
                     borderRadius: BorderRadius.circular(12),
-                    child: SizedBox(
-                      height: 40,
-                      child: IconTheme(
-                        data: const IconThemeData(
-                          color: Colors.white,
-                          size: 16,
-                        ),
-                        child: Row(
-                          children: [
-                            IconButton(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (segmented) SizedBox(height: 30, child: slider),
+                        SizedBox(
+                          height: 40,
+                          child: IconTheme(
+                            data: const IconThemeData(
                               color: Colors.white,
-                              tooltip: _wantsPlay ? 'Пауза' : 'Воспроизвести',
-                              onPressed: _toggle,
-                              icon: Icon(
-                                _wantsPlay ? Icons.pause : Icons.play_arrow,
-                              ),
+                              size: 16,
                             ),
-                            IconButton(
-                              color: Colors.white,
-                              tooltip: value.volume == 0
-                                  ? 'Включить звук'
-                                  : 'Выключить звук',
-                              onPressed: () =>
-                                  player.setVolume(value.volume == 0 ? 1 : 0),
-                              icon: Icon(
-                                value.volume == 0
-                                    ? LucideIcons.volumeX
-                                    : LucideIcons.volume2,
-                              ),
-                            ),
-                            Text(
-                              _time(Duration(milliseconds: pos.round())),
-                              style: const TextStyle(
-                                fontSize: 12,
-                                color: Colors.white,
-                              ),
-                            ),
-                            Expanded(
-                              child: SliderTheme(
-                                data: SliderTheme.of(context).copyWith(
-                                  trackHeight: 4,
-                                  thumbShape: const RoundSliderThumbShape(
-                                    enabledThumbRadius: 4,
+                            child: Row(
+                              children: [
+                                IconButton(
+                                  color: Colors.white,
+                                  tooltip: _wantsPlay
+                                      ? 'Пауза'
+                                      : 'Воспроизвести',
+                                  onPressed: _toggle,
+                                  icon: Icon(
+                                    _wantsPlay ? Icons.pause : Icons.play_arrow,
                                   ),
                                 ),
-                                child: Slider(
-                                  thumbColor: const Color(0xffffbe5c),
-                                  activeColor: Colors.white,
-                                  inactiveColor: Colors.white38,
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 10,
+                                IconButton(
+                                  color: Colors.white,
+                                  tooltip: value.volume == 0
+                                      ? 'Включить звук'
+                                      : 'Выключить звук',
+                                  onPressed: () => player.setVolume(
+                                    value.volume == 0 ? 1 : 0,
                                   ),
-                                  value: pos.clamp(0, end),
-                                  max: end,
-                                  onChanged: _seeking
-                                      ? null
-                                      : (ms) => setState(() => _drag = ms),
-                                  onChangeEnd: (ms) {
-                                    _stopMs = null;
-                                    _seek(ms);
-                                    _showControls();
-                                  },
+                                  icon: Icon(
+                                    value.volume == 0
+                                        ? LucideIcons.volumeX
+                                        : LucideIcons.volume2,
+                                  ),
                                 ),
-                              ),
-                            ),
-                            Text(
-                              '-${_time(Duration(milliseconds: (end - pos).clamp(0, end).round()))}',
-                              style: const TextStyle(
-                                fontSize: 12,
-                                color: Colors.white,
-                              ),
-                            ),
-                            PopupMenuButton<double>(
-                              tooltip: 'Скорость',
-                              icon: const Icon(
-                                LucideIcons.settings,
-                                color: Colors.white,
-                                size: 18,
-                              ),
-                              onSelected: player.setPlaybackSpeed,
-                              itemBuilder: (_) => [
-                                for (final speed in [0.5, 1.0, 1.25, 1.5, 2.0])
-                                  PopupMenuItem(
-                                    value: speed,
-                                    child: Text('$speed×'),
+                                Text(
+                                  _time(Duration(milliseconds: pos.round())),
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    color: Colors.white,
                                   ),
+                                ),
+                                if (!segmented)
+                                  Expanded(child: slider)
+                                else if (_timeline!.clips.isEmpty)
+                                  const Spacer()
+                                else
+                                  Expanded(
+                                    child: TextButton(
+                                      onPressed: _listClips,
+                                      style: TextButton.styleFrom(
+                                        foregroundColor: Colors.white,
+                                      ),
+                                      child: Text(
+                                        _timeline!.titleAt(pos) ?? 'Фрагменты',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(fontSize: 12),
+                                      ),
+                                    ),
+                                  ),
+                                Text(
+                                  '-${_time(Duration(milliseconds: (end - pos).clamp(0, end).round()))}',
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                                PopupMenuButton<double>(
+                                  tooltip: 'Скорость',
+                                  icon: const Icon(
+                                    LucideIcons.settings,
+                                    color: Colors.white,
+                                    size: 18,
+                                  ),
+                                  onSelected: player.setPlaybackSpeed,
+                                  itemBuilder: (_) => [
+                                    for (final speed in [
+                                      0.5,
+                                      1.0,
+                                      1.25,
+                                      1.5,
+                                      2.0,
+                                    ])
+                                      PopupMenuItem(
+                                        value: speed,
+                                        child: Text('$speed×'),
+                                      ),
+                                  ],
+                                ),
+                                if (docked && !_fullscreen) _fullscreenButton(),
                               ],
                             ),
-                          ],
+                          ),
                         ),
-                      ),
+                      ],
                     ),
                   ),
                 ),

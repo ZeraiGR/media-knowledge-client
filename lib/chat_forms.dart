@@ -43,6 +43,55 @@ Future<String?> editName(
   );
 }
 
+Future<Uint8List?> pickAvatar() async {
+  final image = await openFile(
+    acceptedTypeGroups: const [
+      XTypeGroup(
+        label: 'Фото',
+        extensions: ['jpeg', 'jpg', 'png', 'webp'],
+        mimeTypes: ['image/jpeg', 'image/png', 'image/webp'],
+        uniformTypeIdentifiers: ['public.image'],
+      ),
+    ],
+  );
+  if (image == null) return null;
+  if (await image.length() > 20 * 1024 * 1024) {
+    throw const FormatException();
+  }
+  final buffer = await ui.ImmutableBuffer.fromUint8List(
+    await image.readAsBytes(),
+  );
+  final ui.Codec codec;
+  try {
+    final descriptor = await ui.ImageDescriptor.encoded(buffer);
+    try {
+      if (descriptor.width * descriptor.height > 50000000) {
+        throw const FormatException();
+      }
+      final longest = descriptor.width > descriptor.height
+          ? descriptor.width
+          : descriptor.height;
+      codec = await descriptor.instantiateCodec(
+        targetWidth: longest > 256
+            ? (descriptor.width * 256 / longest).round().clamp(1, 256)
+            : null,
+        targetHeight: longest > 256
+            ? (descriptor.height * 256 / longest).round().clamp(1, 256)
+            : null,
+      );
+    } finally {
+      descriptor.dispose();
+    }
+  } finally {
+    buffer.dispose();
+  }
+  final frame = await codec.getNextFrame();
+  codec.dispose();
+  final data = await frame.image.toByteData(format: ui.ImageByteFormat.png);
+  frame.image.dispose();
+  return data?.buffer.asUint8List();
+}
+
 class ChatForm extends StatefulWidget {
   const ChatForm(this.api, this.folder, this.chat, {super.key});
   final LibraryApi api;
@@ -59,32 +108,11 @@ class _ChatFormState extends State<ChatForm> {
   bool busy = false;
   Future<void> pick() async {
     try {
-      final image = await openFile(
-        acceptedTypeGroups: const [
-          XTypeGroup(
-            label: 'Фото',
-            extensions: ['jpeg', 'jpg', 'png', 'webp'],
-            mimeTypes: ['image/jpeg', 'image/png', 'image/webp'],
-            uniformTypeIdentifiers: ['public.image'],
-          ),
-        ],
-      );
-      if (image == null || !mounted) return;
-      if (await image.length() > 20 * 1024 * 1024) {
-        throw const FormatException();
-      }
-      final codec = await ui.instantiateImageCodec(
-        await image.readAsBytes(),
-        targetWidth: 192,
-        allowUpscaling: false,
-      );
-      final frame = await codec.getNextFrame();
-      codec.dispose();
-      final data = await frame.image.toByteData(format: ui.ImageByteFormat.png);
-      frame.image.dispose();
+      final bytes = await pickAvatar();
+      if (bytes == null) return;
       if (mounted) {
         setState(() {
-          photo = data?.buffer.asUint8List();
+          photo = bytes;
           error = null;
         });
       }
@@ -270,4 +298,123 @@ class Avatar extends StatelessWidget {
       ),
     );
   }
+}
+
+class ProfileForm extends StatefulWidget {
+  const ProfileForm(this.name, this.photo, {super.key});
+  final String name;
+  final Uint8List? photo;
+  @override
+  State<ProfileForm> createState() => _ProfileFormState();
+}
+
+class _ProfileFormState extends State<ProfileForm> {
+  late String name = widget.name;
+  late Uint8List? photo = widget.photo;
+  String? error;
+  Future<void> pick() async {
+    try {
+      final bytes = await pickAvatar();
+      if (mounted && bytes != null) {
+        setState(() {
+          photo = bytes;
+          error = null;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => error = 'Выберите изображение до 20 МБ.');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Row(
+        children: [
+          Stack(
+            clipBehavior: Clip.none,
+            children: [
+              IconButton(
+                tooltip: 'Выбрать фото профиля',
+                onPressed: pick,
+                padding: EdgeInsets.zero,
+                icon: CircleAvatar(
+                  radius: 36,
+                  backgroundColor:
+                      Theme.of(context).brightness == Brightness.dark
+                      ? const Color(0xff48484f)
+                      : const Color(0xfffff4df),
+                  foregroundImage: photo == null ? null : MemoryImage(photo!),
+                  child: const Icon(LucideIcons.camera, size: 22),
+                ),
+              ),
+              if (photo != null)
+                Positioned(
+                  right: -6,
+                  bottom: -4,
+                  child: Material(
+                    color: Theme.of(context).colorScheme.surface,
+                    shape: const CircleBorder(),
+                    child: PopupMenuButton<String>(
+                      tooltip: 'Изменить фото профиля',
+                      icon: const Icon(LucideIcons.pencil, size: 16),
+                      onSelected: (action) {
+                        if (action == 'pick') {
+                          pick();
+                        } else {
+                          setState(() => photo = null);
+                        }
+                      },
+                      itemBuilder: (_) => const [
+                        PopupMenuItem(
+                          value: 'pick',
+                          child: Text('Заменить фото…'),
+                        ),
+                        PopupMenuItem(
+                          value: 'remove',
+                          child: Text('Убрать фото'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(width: 18),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const FieldLabel('Имя'),
+                TextFormField(
+                  initialValue: name,
+                  onChanged: (value) => setState(() => name = value),
+                  maxLength: 80,
+                  decoration: const InputDecoration(counterText: ''),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+      const SizedBox(height: 16),
+      Text(
+        error ?? 'Имя и фото сохраняются на этом устройстве.',
+        style: TextStyle(
+          fontSize: 13,
+          color: error == null
+              ? Theme.of(context).colorScheme.onSurfaceVariant
+              : Theme.of(context).colorScheme.error,
+        ),
+      ),
+      const SizedBox(height: 20),
+      FilledButton(
+        onPressed: name.trim().isEmpty
+            ? null
+            : () => Navigator.pop(context, (name.trim(), photo)),
+        child: const Text('Сохранить'),
+      ),
+    ],
+  );
 }
