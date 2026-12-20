@@ -111,6 +111,40 @@ void main() {
   }
 
   test(
+    'Offline assessment survives restart, merges once and needs an explicit action',
+    () async {
+      const key = 'video:part';
+      final phone = await device();
+      final group = phone.createCollection('Урок', key, phone.clips[key]!);
+      await phone.refresh();
+      final desktop = await device();
+      phone.saveStep(group, key);
+      phone.saveStep(group, '');
+      await phone.refresh();
+      expect(phone.history, isEmpty);
+      server.offline = true;
+      phone.assess(key, mastered: false);
+      phone.assess(key, mastered: false);
+      await phone.refresh();
+      final restored = LearningPlan(phone.api, phone.prefs);
+      expect(restored.today, [key]);
+      server.offline = false;
+      await restored.refresh();
+      await desktop.refresh();
+      expect(desktop.today, [key]);
+      expect(desktop.history, isEmpty);
+      desktop.assess(key, mastered: true);
+      desktop.assess(key, mastered: true);
+      await desktop.refresh();
+      await restored.refresh();
+      expect(restored.today, isEmpty);
+      expect(restored.history.keys, [key]);
+      expect(restored.history[key], isNot(contains('reviewed')));
+      expect(restored.collections[group]!.ids, [key]);
+    },
+  );
+
+  test(
     'Migration merges with remote history once and stays scoped to the origin',
     () async {
       server.data['history'] = {

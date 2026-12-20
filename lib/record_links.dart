@@ -6,6 +6,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:video_player/video_player.dart';
 import 'design.dart';
+import 'learning_plan.dart';
 import 'fragment_editor.dart';
 import 'record_timeline.dart';
 import 'study_sync.dart';
@@ -256,9 +257,11 @@ class CollectionPlayer extends StatefulWidget {
     required this.items,
     this.startIndex = 0,
     this.onStep,
+    this.plan,
   });
   final int startIndex;
   final ValueChanged<String>? onStep;
+  final LearningPlan? plan;
   final String title;
   final List<SessionClip> items;
   @override
@@ -321,6 +324,10 @@ class _CollectionPlayerState extends State<CollectionPlayer> {
     } else {
       setState(() {
         finished = true;
+        if (widget.plan != null && view.full) {
+          view.full = false;
+          unawaited(view.bars(false));
+        }
         view.visible = true;
       });
       widget.onStep?.call('');
@@ -329,6 +336,73 @@ class _CollectionPlayerState extends State<CollectionPlayer> {
 
   @override
   Widget build(BuildContext context) {
+    final plan = widget.plan;
+    if (finished && plan != null) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Занятие завершено')),
+        body: SafeArea(
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 640),
+              child: ListenableBuilder(
+                listenable: plan,
+                builder: (context, _) => ListView(
+                  padding: const EdgeInsets.all(16),
+                  children: [
+                    Text(
+                      widget.title,
+                      style: Theme.of(context).textTheme.titleLarge,
+                    ),
+                    const SizedBox(height: 8),
+                    const Text(
+                      'Выберите, что повторить сегодня. Остальные отметки можно оставить как есть.',
+                    ),
+                    for (final item in widget.items)
+                      if (plan.clips.containsKey(item.key)) ...[
+                        const Divider(height: 28),
+                        Text(
+                          item.title,
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                        Wrap(
+                          spacing: 8,
+                          children: [
+                            ChoiceChip(
+                              label: const Text('Освоено'),
+                              selected:
+                                  plan.history.containsKey(item.key) &&
+                                  !plan.queue.contains(item.key),
+                              onSelected: (_) =>
+                                  plan.assess(item.key, mastered: true),
+                            ),
+                            ChoiceChip(
+                              label: const Text('Повторить'),
+                              selected: plan.queue.contains(item.key),
+                              onSelected: (_) =>
+                                  plan.assess(item.key, mastered: false),
+                            ),
+                          ],
+                        ),
+                      ],
+                    const SizedBox(height: 20),
+                    if (plan.pending)
+                      const Text('Отметки на устройстве. Ждём синхронизации.'),
+                    FilledButton(
+                      onPressed: () => Navigator.maybePop(context),
+                      child: const Text('Готово'),
+                    ),
+                    TextButton(
+                      onPressed: () => select(0),
+                      child: const Text('Начать сначала'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
     final clip = widget.items[index];
     final request = generation;
     return _SharedPlayer(

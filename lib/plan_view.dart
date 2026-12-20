@@ -237,6 +237,7 @@ class _PlanView extends StatelessWidget {
             title: c.name,
             items: sessionItems(c),
             startIndex: at,
+            plan: model,
             onStep: (key) => model.saveStep(c.id, key),
           ),
         ),
@@ -527,8 +528,29 @@ class _PlanView extends StatelessWidget {
       );
     }
     final id = queue.first;
+    final today = model.today.where(entries.containsKey).toList();
     return ListView(
       children: [
+        if (today.isNotEmpty)
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            title: Text('Повторить сегодня · ${today.length}'),
+            children: [
+              for (final key in today)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(LucideIcons.play),
+                  title: Text(title(key)),
+                  subtitle: Text(entries[key]!.title),
+                  onTap: () => open(key),
+                  trailing: IconButton(
+                    tooltip: 'Освоено',
+                    icon: const Icon(LucideIcons.check),
+                    onPressed: () => model.assess(key, mastered: true),
+                  ),
+                ),
+            ],
+          ),
         Container(
           padding: const EdgeInsets.fromLTRB(16, 18, 16, 8),
           decoration: BoxDecoration(

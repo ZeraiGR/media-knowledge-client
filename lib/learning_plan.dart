@@ -307,8 +307,24 @@ class LearningPlan extends ChangeNotifier {
     _change(_Progress(next, history));
   }
 
+  List<String> get today => queue.where(clips.containsKey).toList();
+
+  void assess(String id, {required bool mastered}) {
+    if (!clips.containsKey(id)) return;
+    if (!mastered) {
+      if (!queue.contains(id)) toggle(id);
+      return;
+    }
+    if (!queue.contains(id) && history.containsKey(id)) return;
+    _finish(id);
+  }
+
   void complete(String id) {
     if (!queue.contains(id)) return;
+    _finish(id);
+  }
+
+  void _finish(String id) {
     final now = DateTime.now().millisecondsSinceEpoch;
     final prior = history[id];
     _change(
