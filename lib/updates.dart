@@ -50,6 +50,33 @@ Future<AppUpdate?> checkForUpdate(
       )
       .timeout(const Duration(seconds: 10));
   if (release.statusCode == 404) return null;
+  if (release.statusCode == 429 ||
+      (release.statusCode == 403 &&
+          release.headers['x-ratelimit-remaining'] == '0')) {
+    const source = 'https://github.com/ZeraiGR/media-knowledge-client/releases';
+    final request = http.Request('GET', Uri.parse('$source/latest'))
+      ..followRedirects = false;
+    final redirect = await client
+        .send(request)
+        .timeout(const Duration(seconds: 10));
+    await redirect.stream.drain<void>().timeout(const Duration(seconds: 10));
+    final location = redirect.headers['location'] ?? '';
+    const prefix = '$source/tag/';
+    if (redirect.statusCode != 302 || !location.startsWith(prefix)) {
+      throw const FormatException('Invalid latest release redirect');
+    }
+    final tag = location.substring(prefix.length);
+    if (!RegExp(r'^v\d+\.\d+\.\d+$').hasMatch(tag)) {
+      throw const FormatException('Invalid stable release tag');
+    }
+    return _manifest(
+      client,
+      Uri.parse('$source/download/$tag/update-manifest.json'),
+      tag,
+      current,
+      platform,
+    );
+  }
   if (release.statusCode != 200) {
     throw const FormatException('Update service unavailable');
   }
@@ -66,12 +93,22 @@ Future<AppUpdate?> checkForUpdate(
       )) {
     throw const FormatException('Invalid manifest location');
   }
+  return _manifest(client, uri, data['tag_name'] as String, current, platform);
+}
+
+Future<AppUpdate?> _manifest(
+  http.Client client,
+  Uri uri,
+  String tag,
+  String current,
+  String platform,
+) async {
   final response = await client.get(uri).timeout(const Duration(seconds: 10));
   if (response.statusCode != 200) {
     throw const FormatException('Manifest unavailable');
   }
   final manifest = jsonDecode(response.body) as Map<String, dynamic>;
-  if ('v${manifest['version']}' != data['tag_name']) {
+  if ('v${manifest['version']}' != tag) {
     throw const FormatException('Version mismatch');
   }
   return AppUpdate.parse(manifest, current, platform);
