@@ -407,3 +407,11 @@ Use «⋯» on a collection to rename, duplicate or delete it. A duplicate
 starts with the same ordered references and then changes independently.
 Deleting a collection after confirmation syncs across the owner's devices
 without removing annotations, media, other lists or queue entries.
+
+## Practice (client 0.1.27)
+
+Select «Начать занятие» to play the available excerpts in order. Each clip
+uses a downloaded recording if available or requests a fresh playback URL.
+The previous and next buttons jump to clip starts. Source failures offer
+a retry. The session stops at the last boundary. Selecting a single row
+still plays only that excerpt.

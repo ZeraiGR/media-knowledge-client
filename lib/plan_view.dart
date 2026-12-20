@@ -212,6 +212,53 @@ class _PlanView extends StatelessWidget {
     );
   }
 
+  List<SessionClip> sessionItems(ClipCollection group) => [
+    for (final key in group.ids)
+      if (entries[key] case final item?)
+        if (model.clips[key] case final clip?)
+          SessionClip(
+            key,
+            RecordLink(item.id, start: clip['ms'], end: clip['end']),
+            title(key),
+            () => library.api.playback(item.id),
+            format: item.format,
+            localFile: library.downloads.local(item.id),
+          ),
+  ];
+  Widget sessionButton(BuildContext context, ClipCollection c) {
+    final available = c.ids
+        .where((id) => entries.containsKey(id) && model.clips.containsKey(id))
+        .length;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (available < c.ids.length)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text(
+              'Доступно $available из ${c.ids.length}. Недоступные фрагменты будут пропущены.',
+            ),
+          ),
+        FilledButton.icon(
+          icon: const Icon(LucideIcons.play, size: 16),
+          label: const Text('Начать занятие'),
+          onPressed: available == 0
+              ? null
+              : () {
+                  final items = sessionItems(c);
+                  if (items.isEmpty) return;
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) =>
+                          CollectionPlayer(title: c.name, items: items),
+                    ),
+                  );
+                },
+        ),
+      ],
+    );
+  }
+
   Widget collectionList(BuildContext context) {
     const hint = Text(
       'Откройте «⋯» рядом с фрагментом записи и выберите «В подборку».',
@@ -282,6 +329,7 @@ class _PlanView extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 10),
+          if (c.ids.isNotEmpty) sessionButton(context, c),
           if (c.ids.isEmpty)
             hint
           else

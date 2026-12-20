@@ -232,14 +232,143 @@ Future<void> openShared(
   ),
 );
 
+class SessionClip {
+  const SessionClip(
+    this.key,
+    this.link,
+    this.title,
+    this.playback, {
+    this.format = 'mp4',
+    this.localFile,
+  });
+  final String key;
+  final RecordLink link;
+  final String title;
+  final Future<String> Function() playback;
+  final String format;
+  final File? localFile;
+}
+
+class CollectionPlayer extends StatefulWidget {
+  const CollectionPlayer({super.key, required this.title, required this.items});
+  final String title;
+  final List<SessionClip> items;
+  @override
+  State<CollectionPlayer> createState() => _CollectionPlayerState();
+}
+
+class _CollectionPlayerState extends State<CollectionPlayer> {
+  int index = 0;
+  int generation = 0;
+  bool finished = false;
+  void select(int next) {
+    setState(() {
+      index = next;
+      generation++;
+      finished = false;
+    });
+  }
+
+  void advance(int request) {
+    if (request != generation ||
+        !mounted ||
+        ModalRoute.isCurrentOf(context) != true) {
+      return;
+    }
+    if (index + 1 < widget.items.length) {
+      select(index + 1);
+    } else {
+      setState(() => finished = true);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final clip = widget.items[index];
+    final request = generation;
+    return _SharedPlayer(
+      clip.link,
+      clip.title,
+      clip.playback,
+      clip.format,
+      clip.localFile,
+      key: ValueKey(generation),
+      onFinished: () => advance(request),
+      navigation: SafeArea(
+        top: false,
+        child: Material(
+          color: Colors.black,
+          child: Row(
+            children: [
+              IconButton(
+                tooltip: 'Предыдущий фрагмент',
+                color: Colors.white,
+                disabledColor: Colors.white38,
+                onPressed: index > 0 ? () => select(index - 1) : null,
+                icon: const Icon(Icons.skip_previous),
+              ),
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      widget.title,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    Text(
+                      finished
+                          ? 'Занятие завершено'
+                          : 'Фрагмент ${index + 1} из ${widget.items.length}',
+                      style: const TextStyle(
+                        color: Colors.white70,
+                        fontSize: 13,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (finished)
+                IconButton(
+                  tooltip: 'Начать сначала',
+                  color: Colors.white,
+                  onPressed: () => select(0),
+                  icon: const Icon(Icons.replay),
+                )
+              else
+                IconButton(
+                  tooltip: 'Следующий фрагмент',
+                  color: Colors.white,
+                  disabledColor: Colors.white38,
+                  onPressed: index + 1 < widget.items.length
+                      ? () => select(index + 1)
+                      : null,
+                  icon: const Icon(Icons.skip_next),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _SharedPlayer extends StatefulWidget {
   const _SharedPlayer(
     this.link,
     this.title,
     this.playback,
     this.format,
-    this.localFile,
-  );
+    this.localFile, {
+    super.key,
+    this.onFinished,
+    this.navigation,
+  });
+  final VoidCallback? onFinished;
+  final Widget? navigation;
   final File? localFile;
   final String format;
   final RecordLink link;
@@ -309,14 +438,16 @@ class _SharedPlayerState extends State<_SharedPlayer> with RouteAware {
       return;
     }
     if (stopping ||
-        !p.value.isPlaying ||
-        p.value.position.inMilliseconds < last) {
+        failed ||
+        (!p.value.isCompleted &&
+            (!p.value.isPlaying || p.value.position.inMilliseconds < last))) {
       return;
     }
     stopping = true;
     try {
       await p.pause();
       if (mounted) await p.seekTo(Duration(milliseconds: last));
+      if (mounted) widget.onFinished?.call();
     } catch (_) {
       if (mounted) setState(() => failed = true);
     } finally {
@@ -336,12 +467,36 @@ class _SharedPlayerState extends State<_SharedPlayer> with RouteAware {
   Widget build(BuildContext context) => Scaffold(
     backgroundColor: Colors.black,
     appBar: AppBar(title: Text(widget.title, overflow: TextOverflow.ellipsis)),
+    bottomNavigationBar: widget.navigation,
     body: SafeArea(
       child: failed
-          ? const Center(
-              child: Text(
-                'Запись или диапазон недоступны.',
-                style: TextStyle(color: Colors.white),
+          ? Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text(
+                    'Запись или диапазон недоступны.',
+                    style: TextStyle(color: Colors.white),
+                  ),
+                  TextButton(
+                    onPressed: () async {
+                      final old = player;
+                      old?.removeListener(checkEnd);
+                      setState(() {
+                        player = null;
+                        ready = false;
+                        failed = false;
+                        stopping = false;
+                      });
+                      await old?.dispose();
+                      if (mounted) await load();
+                    },
+                    child: const Text(
+                      'Повторить попытку',
+                      style: TextStyle(color: Colors.white),
+                    ),
+                  ),
+                ],
               ),
             )
           : !ready

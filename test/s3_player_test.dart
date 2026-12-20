@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:media_knowledge/library.dart';
+import 'package:media_knowledge/record_links.dart';
 import 'package:media_knowledge/invitations.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -23,13 +24,15 @@ class _TestPlayer extends VideoPlayerPlatform {
   bool playing = false;
   bool failSeek = false;
   late StreamController<VideoEvent> events;
+  int nextId = 0;
+  final streams = <int, StreamController<VideoEvent>>{};
 
   @override
   Future<void> init() async {}
   @override
   Future<int> createWithOptions(VideoCreationOptions options) async {
     position = Duration.zero;
-    return 1;
+    return ++nextId;
   }
 
   @override
@@ -42,6 +45,7 @@ class _TestPlayer extends VideoPlayerPlatform {
         size: const Size(1280, 720),
       ),
     );
+    streams[playerId] = events;
     return events.stream;
   }
 
@@ -67,7 +71,7 @@ class _TestPlayer extends VideoPlayerPlatform {
   Future<Duration> getPosition(int playerId) async => position;
   @override
   Future<void> dispose(int playerId) async {
-    events.close();
+    streams.remove(playerId)?.close();
   }
 }
 
@@ -84,6 +88,84 @@ void main() {
     VideoPlayerPlatform.instance = player;
     SharedPreferences.setMockInitialValues({});
   });
+
+  SessionClip localClip(
+    String id,
+    int start,
+    int end, {
+    String format = 'mp4',
+  }) => SessionClip(
+    id,
+    RecordLink(id, start: start, end: end),
+    id,
+    () => throw StateError('unexpected network'),
+    format: format,
+    localFile: File('test.$format'),
+  );
+  Future<void> startLesson(WidgetTester t, List<SessionClip> items) async {
+    await t.pumpWidget(
+      MaterialApp(
+        home: CollectionPlayer(title: 'Урок', items: items),
+      ),
+    );
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 200));
+  }
+
+  Future<void> reach(WidgetTester t, int ms) async {
+    player.position = Duration(milliseconds: ms);
+    await t.pump(const Duration(milliseconds: 300));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 200));
+  }
+
+  testWidgets(
+    'A video and audio collection crosses a clip boundary once and ends at EOF',
+    (t) async {
+      await startLesson(t, [
+        localClip('Видео', 3000, 6000),
+        localClip('Звук', 8000, 190000, format: 'mp3'),
+      ]);
+      expect(player.position.inMilliseconds, 3000);
+      expect(player.playing, isTrue);
+      await reach(t, 6100);
+      expect(find.text('Фрагмент 2 из 2'), findsOneWidget);
+      expect(player.position.inMilliseconds, 8000);
+      expect(player.playing, isTrue);
+      player.events.add(VideoEvent(eventType: VideoEventType.completed));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 300));
+      expect(find.text('Занятие завершено'), findsOneWidget);
+      expect(player.playing, isFalse);
+      await t.tap(find.byTooltip('Начать сначала'));
+      await t.pump();
+      await t.pump();
+      expect(player.position.inMilliseconds, 3000);
+      await t.pumpWidget(const SizedBox.shrink());
+    },
+  );
+  testWidgets(
+    'Pause does not advance, manual navigation starts from clip bounds',
+    (t) async {
+      await startLesson(t, [
+        localClip('A', 3000, 6000),
+        localClip('B', 8000, 16000),
+      ]);
+      await t.tap(find.byTooltip('Пауза'));
+      await t.pump();
+      await reach(t, 6500);
+      expect(find.text('Фрагмент 1 из 2'), findsOneWidget);
+      await t.tap(find.byTooltip('Следующий фрагмент'));
+      await t.pump();
+      await t.pump();
+      expect(player.position.inMilliseconds, 8000);
+      await t.tap(find.byTooltip('Предыдущий фрагмент'));
+      await t.pump();
+      await t.pump();
+      expect(player.position.inMilliseconds, 3000);
+      await t.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   for (final global in [false, true]) {
     testWidgets(
