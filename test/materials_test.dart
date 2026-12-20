@@ -81,6 +81,7 @@ void main() {
       final client = MockClient((req) async {
         expect(req.headers['X-Media-Knowledge'], '1');
         final path = req.url.path;
+        if (path.endsWith('/workspace')) return http.Response('', 404);
         if (path.endsWith('/chats')) {
           return json([
             {'id': 'course', 'title': 'Курс', 'folder': 'Обучение'},

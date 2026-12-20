@@ -41,7 +41,7 @@ selection or “Сдвинуть” to keep its length. Enter precise times as M
 H:MM:SS with optional fractional seconds. “Просмотр” plays the selected
 interval. Name it and save, or close and choose whether to discard the draft.
 Tap a saved interval to play it. The “⋯” menu opens sharing, editing and
-removal. Confirming removal clears only the interval on this device.
+removal. Confirming removal clears only the interval and syncs that change.
 On Android 8.1+ the client caches a cover and an eight-frame strip locally.
 Older uploads and cache misses use a fresh signed URL to read byte ranges
 directly from S3, up to 48 requests of 256 KiB per image. The time controls
@@ -52,10 +52,9 @@ Swipe a chat left to edit or remove it. Removing a chat moves its materials to
 In “Настройки → Папки”, drag the left grip to reorder tabs. Swipe left or
 use “⋯” to rename or remove a folder. To remove a populated folder, first
 choose another folder. API 0.1.5 moves the chats together without changing
-their IDs. A changed chat count cancels the transfer. Empty tabs stay local,
-so another device may retain an empty tab until it is removed there. The first tab
+their IDs. A changed chat count cancels the transfer. The first tab
 opens on restart. Chat names, folder assignments, posts and media metadata live on the server.
-Empty folders, tab order, chat order, pins, profile name, photos and theme are device-local.
+Theme and desktop pane dimensions remain device-local.
 The library is owner-only. Choose “Добавить” → “Написать пост” for a text
 post. The toolbar inserts Markdown with ++ for underline. Use the eye icon
 to preview it. Enter a title and body, then save. The API stores full posts
@@ -66,6 +65,25 @@ The app does not fetch remote images embedded in posts.
 The player resumes at the saved position and waits for Play. The client
 can request a fresh URL for the same video on a
 stream error. Video compatibility depends on device codecs. Keep the original.
+## Workspace sync (0.1.14, API 0.1.8)
+
+Connect the device with the preferred workspace first. Explicit local preferences
+seed missing fields. A new installation restores the profile name, chat pins and
+order, empty folders and their order, and the visibility and order of recording
+tabs. The app checks at startup, every eight seconds while active and on resume.
+The most recent acknowledged snapshot stays in preferences. Pending differences
+survive restarts. On conflict the app reads again, merges separate changes and
+keeps the server version for simultaneous name or recording layout changes.
+Older servers leave preferences local.
+
+Profile and chat PNGs and generated JPEG covers travel directly to private S3.
+Only confirmed versions are shared. Removing a profile picture syncs a deletion
+marker. Android and macOS can supply cached or newly generated covers. Windows
+can display a shared cover once one exists. Frame strips remain device-local.
+Open the same chat on a second device to check restoration, then reorder folders
+and remove the profile picture. Verify the first device updates while open.
+Keep the study plan, theme and pane dimensions different on the two devices.
+
 ## Playback and annotation sync (0.1.13)
 
 Use API 0.1.7 or later on the private network. The library imports saved
@@ -86,7 +104,7 @@ Deploy the API first. Update the device with your preferred playback position fi
 
 The pencil on a recording card edits its title and description through API 0.1.4.
 The video, annotations and saved position keep their original IDs. Use
-“Настройки → Профиль” to change the displayed name and profile image locally.
+“Настройки → Профиль” to change the displayed name and profile image.
 
 Starting with 0.1.11, Android selects profile and chat photos as JPEG, PNG or
 WebP up to 20 MiB and 50 megapixels. The picker streams a temporary copy to
@@ -98,7 +116,7 @@ Cancelling or selecting an unreadable file keeps the previous selection.
 Saved fragments split the scrubber and named marks appear as yellow ticks.
 The list retains overlapping fragments even when only one can occupy that part
 of the track. Use the sliders icon beside the tabs to reorder or hide sections.
-Save the layout for all recordings on this device. “Транскрипция” imports
+Save the layout for all recordings. “Транскрипция” imports
 UTF-8 SRT or WebVTT subtitles up to 1 MiB locally. Select a cue to seek.
 
 Choose Share on a card, in the player or next to a fragment. A private
@@ -216,4 +234,4 @@ excluded from chat lists, search and folder counts. Recording files stay in S3.
 
 Clients check chat and material metadata every eight seconds while active
 and once upon resume. A failed background check keeps the last good list.
-Profile and plan data remain device-local.
+The study plan remains device-local.

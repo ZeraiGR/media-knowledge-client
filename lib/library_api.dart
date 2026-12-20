@@ -134,6 +134,10 @@ class LibraryApi {
             'Сократите текст поста. Размер запроса превышает 64 КиБ.',
           );
         }
+      } else if (path == 'workspace') {
+        if (req.bodyBytes.length > 1 << 20) {
+          throw const LibraryError('Слишком много настроек для синхронизации.');
+        }
       } else if (path.endsWith('/annotations')) {
         if (req.bodyBytes.length > 1 << 20) {
           throw const LibraryError('Размер разметки превышает 1 МиБ.');
@@ -291,6 +295,20 @@ class LibraryApi {
     }
     return result;
   }
+
+  Future<Map<String, dynamic>> workspace({
+    int? since,
+    String? slot,
+    Map<String, Object>? data,
+  }) async => await _request(
+    data == null ? 'GET' : 'POST',
+    slot != null
+        ? 'workspace/$slot'
+        : since == null
+        ? 'workspace'
+        : 'workspace?since=$since',
+    data,
+  ).timeout(const Duration(seconds: 4));
 
   Future<Map<String, dynamic>> study(
     String id,

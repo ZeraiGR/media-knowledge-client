@@ -16,7 +16,7 @@ import 'posts.dart';
 import 'record_links.dart';
 import 's3_player.dart';
 import 'study_sync.dart';
-import 'video_previews.dart';
+import 'workspace_sync.dart';
 
 part 'desktop_library.dart';
 part 'folder_settings.dart';
@@ -46,6 +46,38 @@ class VideoLibrary extends StatefulWidget {
 class _VideoLibraryState extends State<VideoLibrary>
     with WidgetsBindingObserver {
   late final api = LibraryApi(widget.origin, widget.client);
+  late final workspace = WorkspaceSync(api, prefs, onChanged: applyWorkspace);
+  bool _firstWorkspace = true;
+
+  void syncWorkspace() {
+    if (mounted) unawaited(workspace.refresh(userChats.map((c) => c.id)));
+  }
+
+  void applyWorkspace() {
+    if (!mounted) return;
+    setState(() {
+      profilePhoto = readPhoto();
+      final names = prefs.getStringList('folders');
+      if (names != null) {
+        folders
+          ..clear()
+          ..addAll(names)
+          ..addAll(userChats.map((c) => c.folder));
+        if ((_firstWorkspace && selected == null) ||
+            !folders.contains(folder)) {
+          folder = folders.firstOrNull ?? '';
+        }
+      }
+      _firstWorkspace = false;
+      pins
+        ..clear()
+        ..addAll(prefs.getStringList('chatPins') ?? []);
+      order
+        ..clear()
+        ..addAll(prefs.getStringList('chatOrder') ?? []);
+    });
+  }
+
   final _studies = <String, StudySync>{};
   StudySync study(VideoEntry item) => _studies.putIfAbsent(
     item.id,
@@ -118,6 +150,7 @@ class _VideoLibraryState extends State<VideoLibrary>
   @override
   void dispose() {
     _timer?.cancel();
+    workspace.close();
     WidgetsBinding.instance.removeObserver(this);
     linkChannel.setMethodCallHandler(null);
     searchFocus.dispose();
@@ -152,6 +185,7 @@ class _VideoLibraryState extends State<VideoLibrary>
   );
 
   Future<void> profile() async {
+    final original = profilePhoto;
     final result = await panel<(String, Uint8List?)>(
       context,
       'Профиль',
@@ -163,6 +197,11 @@ class _VideoLibraryState extends State<VideoLibrary>
       if (!await prefs.setString('profile', result.$1)) {
         throw const FileSystemException();
       }
+      if (listEquals(image, original)) {
+        if (mounted) setState(() {});
+        syncWorkspace();
+        return;
+      }
       if (image == null) {
         if (!await prefs.remove('profile.photo')) {
           throw const FileSystemException();
@@ -170,7 +209,9 @@ class _VideoLibraryState extends State<VideoLibrary>
       } else if (!await prefs.setString('profile.photo', base64Encode(image))) {
         throw const FileSystemException();
       }
+      await workspace.markPhoto('profile');
       if (mounted) setState(() => profilePhoto = image);
+      syncWorkspace();
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -308,10 +349,18 @@ class _VideoLibraryState extends State<VideoLibrary>
     final revision = ++_revision;
     try {
       final rooms = await api.chats();
+      if (!mounted || revision != _revision) return;
+      final sync = workspace.refresh(rooms.map((c) => c.id));
       final entries = await api.list();
+      await sync;
       if (!mounted || revision != _revision || (silent && changingFolder)) {
         return;
       }
+      unawaited(
+        workspace.shareCachedCovers(
+          entries.where((item) => item.format == 'mp4').map((item) => item.id),
+        ),
+      );
       unawaited(_retryStudy(entries));
       if (silent &&
           error == null &&
@@ -329,8 +378,13 @@ class _VideoLibraryState extends State<VideoLibrary>
         error = null;
         chats = rooms;
         videos = entries;
+        if (prefs.getStringList('folders') case final List<String> names) {
+          folders
+            ..clear()
+            ..addAll(names);
+        }
         folders.addAll(userChats.map((c) => c.folder));
-        if (folder.isEmpty) folder = folders.firstOrNull ?? '';
+        if (!folders.contains(folder)) folder = folders.firstOrNull ?? '';
         if (showingUnfiled) {
           if (!hasUnfiled) {
             selected = null;
@@ -448,7 +502,7 @@ class _VideoLibraryState extends State<VideoLibrary>
     final chat = await panel<Chat>(
       context,
       old == null ? 'Новый чат' : 'Редактировать чат',
-      ChatForm(api, old?.folder ?? folder, old),
+      ChatForm(api, old?.folder ?? folder, old, onPhoto: workspace.markPhoto),
     );
     if (chat == null || !mounted) return;
     _revision++;
@@ -458,6 +512,7 @@ class _VideoLibraryState extends State<VideoLibrary>
       if (selected?.id == chat.id) selected = chat;
     });
     if (old == null) navigate(chat: chat);
+    syncWorkspace();
   }
 
   Future<bool> confirmRemoval(
@@ -669,7 +724,10 @@ class _VideoLibraryState extends State<VideoLibrary>
 
   Future<void> saveFolders() async {
     try {
-      if (await prefs.setStringList('folders', folders.toList())) return;
+      if (await prefs.setStringList('folders', folders.toList())) {
+        syncWorkspace();
+        return;
+      }
     } catch (_) {
       // The order still applies for this session.
     }
@@ -812,6 +870,7 @@ class _VideoLibraryState extends State<VideoLibrary>
       order.addAll(ids);
     });
     prefs.setStringList('chatOrder', order);
+    syncWorkspace();
   }
 
   void actions(Chat chat, List<Chat> visible) {
@@ -843,6 +902,7 @@ class _VideoLibraryState extends State<VideoLibrary>
                     }
                   });
                   prefs.setStringList('chatPins', pins);
+                  syncWorkspace();
                 },
               ),
               if (index > 0 && pins.contains(visible[index - 1].id) == pinned)
@@ -1488,7 +1548,12 @@ class _VideoLibraryState extends State<VideoLibrary>
                     ),
                   )
                 else
-                  VideoCover(key: ValueKey(e.id), id: e.id, api: api),
+                  VideoCover(
+                    key: ValueKey((e.id, workspace.coverVersion(e.id))),
+                    id: e.id,
+                    api: api,
+                    workspace: workspace,
+                  ),
                 const SizedBox(height: 12),
               ],
               Text(
@@ -1704,7 +1769,13 @@ class _VideoLibraryState extends State<VideoLibrary>
 }
 
 class VideoCover extends StatefulWidget {
-  const VideoCover({super.key, required this.id, required this.api});
+  const VideoCover({
+    super.key,
+    required this.id,
+    required this.api,
+    required this.workspace,
+  });
+  final WorkspaceSync workspace;
   final LibraryApi api;
   final String id;
   @override
@@ -1712,7 +1783,7 @@ class VideoCover extends StatefulWidget {
 }
 
 class _VideoCoverState extends State<VideoCover> {
-  late final file = videoPreview(widget.id, VideoPreview.cover, () async {
+  late final file = widget.workspace.cover(widget.id, () async {
     if (!mounted) return null;
     final link = await widget.api.playback(widget.id);
     return storageUri(link, videoId: widget.id)?.toString();

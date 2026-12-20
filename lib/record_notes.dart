@@ -52,8 +52,26 @@ class _RecordNotesState extends State<RecordNotes> {
   late List<Annotation> items = annotations(widget.prefs, widget.id);
 
   @override
+  void initState() {
+    super.initState();
+    RecordTabs.changes(widget.prefs).addListener(_reloadTabs);
+  }
+
+  void _reloadTabs() {
+    setState(() {
+      tabs = RecordTabs.load(widget.prefs);
+      if (!tabs.visible.contains(tab)) tab = tabs.visible.first;
+    });
+  }
+
+  @override
   void didUpdateWidget(RecordNotes oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.prefs != widget.prefs) {
+      RecordTabs.changes(oldWidget.prefs).removeListener(_reloadTabs);
+      RecordTabs.changes(widget.prefs).addListener(_reloadTabs);
+      _reloadTabs();
+    }
     if (widget.saveNotes != null) items = annotations(widget.prefs, widget.id);
   }
 
@@ -68,6 +86,7 @@ class _RecordNotesState extends State<RecordNotes> {
 
   @override
   void dispose() {
+    RecordTabs.changes(widget.prefs).removeListener(_reloadTabs);
     scroll.dispose();
     super.dispose();
   }

@@ -8,6 +8,9 @@ const _key = 'record.tabs.v1';
 
 class RecordTabs {
   RecordTabs(this.order, this.hidden);
+  static final _changes = Expando<ValueNotifier<int>>();
+  static ValueNotifier<int> changes(SharedPreferences prefs) =>
+      _changes[prefs] ??= ValueNotifier(0);
   final List<int> order;
   final Set<int> hidden;
   Iterable<int> get visible => order.where((id) => !hidden.contains(id));

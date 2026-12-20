@@ -125,7 +125,8 @@ Future<Uint8List> _avatarPng(ui.ImmutableBuffer buffer) async {
 }
 
 class ChatForm extends StatefulWidget {
-  const ChatForm(this.api, this.folder, this.chat, {super.key});
+  const ChatForm(this.api, this.folder, this.chat, {super.key, this.onPhoto});
+  final Future<void> Function(String slot)? onPhoto;
   final LibraryApi api;
   final String folder;
   final Chat? chat;
@@ -171,6 +172,7 @@ class _ChatFormState extends State<ChatForm> {
             '${dir.path}/avatar-${chat.id}.png',
           ).writeAsBytes(photo!);
           await FileImage(file).evict();
+          await widget.onPhoto?.call('chat-${chat.id}');
         } catch (_) {
           if (mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
@@ -445,7 +447,7 @@ class _ProfileFormState extends State<ProfileForm> {
       ),
       const SizedBox(height: 16),
       Text(
-        error ?? 'Имя и фото сохраняются на этом устройстве.',
+        error ?? 'Имя и фото синхронизируются между вашими устройствами.',
         style: TextStyle(
           fontSize: 13,
           color: error == null
