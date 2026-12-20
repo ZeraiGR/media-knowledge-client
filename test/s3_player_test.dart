@@ -163,7 +163,7 @@ void main() {
       expect(prefs.getStringList('plannedVideos'), [videoId]);
       await tester.tap(find.text('Мой план'));
       await tester.pumpAndSettle();
-      expect(find.byType(VideoCover), findsOneWidget);
+      expect(find.text('Открыть материал'), findsOneWidget);
       await tester.tap(find.text('Отметить пройденным'));
       await tester.pumpAndSettle();
       expect(prefs.getStringList('plannedVideos'), isEmpty);

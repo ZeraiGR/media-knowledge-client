@@ -9,6 +9,7 @@ import 'package:video_player/video_player.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'design.dart';
 import 'record_notes.dart';
+import 'learning_plan.dart';
 import 'study_sync.dart';
 import 'record_timeline.dart';
 import 'record_links.dart';
@@ -67,6 +68,7 @@ class S3Player extends StatefulWidget {
     super.key,
     this.requestLink,
     this.study,
+    this.learning,
     this.editRecording,
     this.videoId,
     this.format = 'mp4',
@@ -76,6 +78,7 @@ class S3Player extends StatefulWidget {
     this.onSettings,
     this.title = 'Тестовая запись',
   });
+  final LearningPlan? learning;
   final StudySync? study;
   final Future<String> Function()? requestLink;
   final String? videoId;
@@ -850,6 +853,7 @@ class _S3PlayerState extends State<S3Player>
             Expanded(
               flex: 6,
               child: RecordNotes(
+                learning: widget.learning,
                 saveNotes: widget.study?.saveNotes,
                 id: widget.videoId!,
                 title: _title,

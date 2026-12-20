@@ -8,6 +8,7 @@ import 'design.dart';
 import 'fragment_editor.dart';
 import 'record_timeline.dart';
 import 'record_tabs.dart';
+import 'learning_plan.dart';
 
 class RecordNotes extends StatefulWidget {
   const RecordNotes({
@@ -26,8 +27,10 @@ class RecordNotes extends StatefulWidget {
     required this.share,
     this.onEdit,
     this.saveNotes,
+    this.learning,
   });
   final Future<void> Function(List<Annotation>)? saveNotes;
+  final LearningPlan? learning;
   final String id, title;
   final int duration;
   final int? initialTab;
@@ -503,19 +506,47 @@ class _RecordNotesState extends State<RecordNotes> {
                       ),
                     ],
                     if (tab == 2)
-                      ActionDots('Действия с фрагментом: ${e['name']}', [
-                        (
-                          LucideIcons.share2,
-                          'Поделиться',
-                          () => widget.share(e),
-                        ),
-                        (LucideIcons.pencil, 'Редактировать', () => edit(e)),
-                        (
-                          LucideIcons.trash2,
-                          'Удалить фрагмент',
-                          () => remove(e),
-                        ),
-                      ])
+                      ListenableBuilder(
+                        listenable: widget.learning ?? scroll,
+                        builder: (context, _) {
+                          final key = '${widget.id}:${e['id']}';
+                          final queued =
+                              widget.learning?.queue.contains(key) ?? false;
+                          return ActionDots(
+                            'Действия с фрагментом: ${e['name']}',
+                            [
+                              if (widget.learning case final model?
+                                  when e['id'] != null)
+                                (
+                                  queued
+                                      ? LucideIcons.listMinus
+                                      : LucideIcons.listPlus,
+                                  queued
+                                      ? 'Убрать из плана'
+                                      : model.history.containsKey(key)
+                                      ? 'На повторение'
+                                      : 'В план',
+                                  () => model.toggle(key, clip: e),
+                                ),
+                              (
+                                LucideIcons.share2,
+                                'Поделиться',
+                                () => widget.share(e),
+                              ),
+                              (
+                                LucideIcons.pencil,
+                                'Редактировать',
+                                () => edit(e),
+                              ),
+                              (
+                                LucideIcons.trash2,
+                                'Удалить фрагмент',
+                                () => remove(e),
+                              ),
+                            ],
+                          );
+                        },
+                      )
                     else if (tab != 3) ...[
                       IconButton(
                         tooltip: [

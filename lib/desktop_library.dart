@@ -37,6 +37,9 @@ class _DesktopLibrary extends StatelessWidget {
               if (chat != null || library.plan)
                 shortcut(LogicalKeyboardKey.keyF): () {
                   library.closePlayer();
+                  if (library.plan) {
+                    library.showPlan(_PlanPage.catalog);
+                  }
                   library.searchFocus.requestFocus();
                 },
               shortcut(LogicalKeyboardKey.comma): library.toggleSettings,
@@ -45,6 +48,8 @@ class _DesktopLibrary extends StatelessWidget {
                   library.closePlayer();
                 } else if (library.settings) {
                   library.toggleSettings();
+                } else if (library.plan) {
+                  library.backFromPlan();
                 } else {
                   library.clearSearch();
                 }
@@ -96,13 +101,11 @@ class _DesktopLibrary extends StatelessWidget {
                                       icon: const Icon(LucideIcons.refreshCw),
                                     ),
                                   ),
-                                if (library.plan || chat != null)
+                                if (library.plan)
+                                  Expanded(child: _PlanView(library))
+                                else if (chat != null)
                                   Expanded(
-                                    child: _feed(
-                                      context,
-                                      library.plan ? null : chat,
-                                      background,
-                                    ),
+                                    child: _feed(context, chat, background),
                                   )
                                 else if (!library.loading &&
                                     library.error == null)
@@ -133,6 +136,7 @@ class _DesktopLibrary extends StatelessWidget {
                     fullscreen: library.fullscreen,
                     child: S3Player(
                       key: ValueKey(open.id),
+                      learning: library.learning,
                       study: library.study(open),
                       title: open.title,
                       videoId: open.id,
@@ -424,7 +428,7 @@ class _DesktopLibrary extends StatelessWidget {
     );
   }
 
-  Widget _cards(Chat? chat, List<VideoEntry> entries, bool reorder) {
+  Widget _cards(Chat chat, List<VideoEntry> entries) {
     Widget card(BuildContext context, int index) => Padding(
       key: ValueKey(entries[index].id),
       padding: const EdgeInsets.only(bottom: 16),
@@ -432,55 +436,28 @@ class _DesktopLibrary extends StatelessWidget {
         alignment: Alignment.centerLeft,
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 560),
-          child: library.recordingCard(
-            entries[index],
-            dragIndex: reorder ? index : null,
-          ),
+          child: library.recordingCard(entries[index]),
         ),
       ),
     );
     const padding = EdgeInsets.symmetric(horizontal: 30, vertical: 18);
-    if (reorder) {
-      return ReorderableListView.builder(
-        buildDefaultDragHandles: false,
-        padding: padding,
-        itemBuilder: card,
-        itemCount: entries.length,
-        onReorderItem: (from, to) => library.reorderPlan(entries, from, to),
-      );
-    }
     return ListView.builder(
-      key: PageStorageKey(chat?.id ?? 'plan'),
+      key: PageStorageKey(chat.id),
       padding: padding,
       itemBuilder: card,
       itemCount: entries.length,
     );
   }
 
-  Widget _feed(BuildContext context, Chat? chat, Color background) {
+  Widget _feed(BuildContext context, Chat chat, Color background) {
     final query = library.search.text.toLowerCase().trim();
     final entries = library.videos
         .where(
           (e) =>
-              (chat == null
-                  ? (library.history
-                        ? library.completed(e) != null
-                        : library.planned.contains(e.id))
-                  : e.chatId == chat.id) &&
+              e.chatId == chat.id &&
               ('${e.title} ${e.description}').toLowerCase().contains(query),
         )
         .toList();
-    if (chat == null && library.history) {
-      entries.sort(
-        (a, b) => library.completed(b)!.compareTo(library.completed(a)!),
-      );
-    } else if (chat == null) {
-      entries.sort(
-        (a, b) => library.planned
-            .indexOf(a.id)
-            .compareTo(library.planned.indexOf(b.id)),
-      );
-    }
     return Column(
       children: [
         SizedBox(
@@ -488,16 +465,14 @@ class _DesktopLibrary extends StatelessWidget {
           child: Row(
             children: [
               const SizedBox(width: 20),
-              if (chat == null)
-                const Icon(LucideIcons.listOrdered)
-              else if (library.showingUnfiled)
+              if (library.showingUnfiled)
                 const Icon(LucideIcons.archive)
               else
                 Avatar(chat, size: 32),
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
-                  chat?.title ?? 'Мой план',
+                  chat.title,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
                     fontSize: 15,
@@ -510,28 +485,11 @@ class _DesktopLibrary extends StatelessWidget {
                 onPressed: library.loading ? null : library.load,
                 icon: const Icon(LucideIcons.refreshCw, size: 16),
               ),
-              if (chat != null && !library.showingUnfiled)
-                library.chatMenu(chat),
+              if (!library.showingUnfiled) library.chatMenu(chat),
               const SizedBox(width: 16),
             ],
           ),
         ),
-        if (chat == null)
-          Row(
-            children: [
-              const SizedBox(width: 20),
-              for (final history in [false, true])
-                TextButton(
-                  onPressed: () => library.switchHistory(history),
-                  style: TextButton.styleFrom(
-                    backgroundColor: library.history == history
-                        ? const Color(0x33ffbe60)
-                        : null,
-                  ),
-                  child: Text(history ? 'Пройденные' : 'Обучение'),
-                ),
-            ],
-          ),
         const Divider(),
         SizedBox(
           height: 56,
@@ -572,21 +530,13 @@ class _DesktopLibrary extends StatelessWidget {
                     child: Text(
                       query.isNotEmpty
                           ? 'Записи не найдены'
-                          : chat == null
-                          ? (library.history
-                                ? 'Пройденных записей пока нет'
-                                : 'Добавьте записи в план из чатов')
                           : 'В этом чате пока нет записей',
                     ),
                   )
-                : _cards(
-                    chat,
-                    entries,
-                    chat == null && !library.history && query.isEmpty,
-                  ),
+                : _cards(chat, entries),
           ),
         ),
-        if (chat != null && !library.showingUnfiled) ...[
+        if (!library.showingUnfiled) ...[
           const Divider(),
           SizedBox(
             height: 75,

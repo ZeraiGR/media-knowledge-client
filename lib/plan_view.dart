@@ -1,0 +1,497 @@
+part of 'library.dart';
+
+enum _PlanPage { current, next, history, catalog, edit }
+
+class _PlanAction extends StatelessWidget {
+  const _PlanAction(this.plan, this.id);
+  final LearningPlan plan;
+  final String id;
+
+  @override
+  Widget build(BuildContext context) {
+    final done = plan.history.containsKey(id);
+    final queued = plan.queue.contains(id);
+    return Wrap(
+      alignment: WrapAlignment.end,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        if (done && !queued)
+          Text(
+            'Пройдено',
+            style: TextStyle(
+              fontSize: 12,
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
+          ),
+        TextButton.icon(
+          onPressed: () => plan.toggle(id),
+          icon: Icon(
+            queued ? LucideIcons.check : LucideIcons.listPlus,
+            size: 16,
+          ),
+          label: Text(
+            queued
+                ? (done ? 'В очереди на повторение' : 'В плане')
+                : done
+                ? 'На повторение'
+                : 'В план',
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _PlanView extends StatelessWidget {
+  _PlanView(this.library) {
+    for (final item in library.videos) {
+      entries[item.id] = item;
+    }
+    for (final key in model.clips.keys) {
+      final item = entries[key.split(':').first];
+      if (item != null) entries[key] = item;
+    }
+  }
+
+  final _VideoLibraryState library;
+  final entries = <String, VideoEntry>{};
+  LearningPlan get model => library.learning;
+  _PlanPage get page => library.planPage;
+  bool get managing => page == _PlanPage.catalog || page == _PlanPage.edit;
+  late final rooms = {
+    for (final chat in library.userChats) chat.id: chat.title,
+  };
+  late final queue = model.queue.where(entries.containsKey).toList();
+  late final completed = model.history.keys.where(entries.containsKey).toList()
+    ..sort((a, b) => model.last(b).compareTo(model.last(a)));
+  static const tint = Color(0x33ffbe60);
+
+  String title(String id) => model.clips[id]?['name'] ?? entries[id]!.title;
+  String room(String id) =>
+      rooms[entries[id]!.chatId] ?? _VideoLibraryState.unfiled.title;
+  String detail(String id) {
+    final clip = model.clips[id];
+    return [
+      room(id),
+      if (clip != null) ...[
+        entries[id]!.title,
+        '${clipTime(clip['ms'])}–${clipTime(clip['end'])}',
+      ],
+      if (model.history.containsKey(id)) 'Повторение',
+    ].join(' · ');
+  }
+
+  IconData icon(String id) => model.clips.containsKey(id)
+      ? LucideIcons.scissors
+      : entries[id]!.isPost
+      ? LucideIcons.fileText
+      : entries[id]!.isAudio
+      ? LucideIcons.music
+      : LucideIcons.video;
+
+  void open(String id) {
+    final item = entries[id]!;
+    final clip = model.clips[id];
+    if (clip == null) {
+      library.play(item);
+    } else {
+      openShared(
+        library.context,
+        RecordLink(item.id, start: clip['ms'], end: clip['end']),
+        title(id),
+        () => library.api.playback(item.id),
+        format: item.format,
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final next = page == _PlanPage.next;
+    final mobile = !library.desktop;
+    return Align(
+      alignment: Alignment.topCenter,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 720),
+        child: Padding(
+          padding: EdgeInsets.symmetric(horizontal: mobile ? 16 : 28),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Row(
+                  children: [
+                    if (mobile || next || managing)
+                      IconButton(
+                        tooltip: 'Назад',
+                        onPressed: library.backFromPlan,
+                        icon: const Icon(LucideIcons.arrowLeft, size: 19),
+                      ),
+                    Expanded(
+                      child: Text(
+                        managing
+                            ? 'Настроить план'
+                            : next
+                            ? 'Очередь'
+                            : 'Мой план',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 19,
+                        ),
+                      ),
+                    ),
+                    if (!managing &&
+                        (queue.isNotEmpty || next || completed.isNotEmpty))
+                      TextButton(
+                        onPressed: () => library.showPlan(_PlanPage.catalog),
+                        child: const Text('Настроить'),
+                      ),
+                  ],
+                ),
+              ),
+              if (model.failed)
+                Row(
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        'План сохранён на устройстве. Ждём синхронизации.',
+                        style: TextStyle(fontSize: 12),
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: model.refresh,
+                      tooltip: 'Повторить синхронизацию',
+                      icon: const Icon(LucideIcons.refreshCw, size: 16),
+                    ),
+                  ],
+                ),
+              if (!next)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 16),
+                  child: Row(
+                    children: [
+                      if (managing) ...[
+                        tab('Материалы', _PlanPage.catalog),
+                        tab('Очередь', _PlanPage.edit, queue.length),
+                      ] else ...[
+                        tab('Обучение', _PlanPage.current),
+                        tab('Пройденные', _PlanPage.history, completed.length),
+                      ],
+                    ],
+                  ),
+                ),
+              if (page == _PlanPage.catalog)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: library.searchField(false),
+                ),
+              Expanded(
+                child: KeyedSubtree(
+                  key: ValueKey(page),
+                  child: switch (page) {
+                    _PlanPage.current => current(),
+                    _PlanPage.history => items(completed, history: true),
+                    _PlanPage.next => items(queue.skip(1).toList()),
+                    _PlanPage.catalog => catalog(),
+                    _PlanPage.edit => editor(),
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget tab(String text, _PlanPage target, [int? count]) => Expanded(
+    child: Semantics(
+      selected: page == target,
+      child: TextButton(
+        style: TextButton.styleFrom(
+          backgroundColor: page == target ? tint : null,
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
+        ),
+        onPressed: () => library.showPlan(target),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Flexible(child: Text(text)),
+            if (count != null) ...[
+              const SizedBox(width: 8),
+              Text('$count', style: const TextStyle(fontSize: 12)),
+            ],
+          ],
+        ),
+      ),
+    ),
+  );
+
+  Widget empty(String text, {String? action}) => ListView(
+    shrinkWrap: true,
+    children: [
+      const SizedBox(height: 32),
+      const Icon(LucideIcons.listOrdered, size: 27),
+      Padding(
+        padding: const EdgeInsets.all(14),
+        child: Text(text, textAlign: TextAlign.center),
+      ),
+      if (action != null)
+        Center(
+          child: OutlinedButton(
+            onPressed: () => library.showPlan(_PlanPage.catalog),
+            child: Text(action),
+          ),
+        ),
+    ],
+  );
+
+  Widget current() {
+    if (queue.isEmpty) {
+      return empty(
+        completed.isEmpty ? 'Что будете проходить?' : 'Очередь пуста',
+        action: 'Составить план',
+      );
+    }
+    final id = queue.first;
+    return ListView(
+      children: [
+        Container(
+          padding: const EdgeInsets.fromLTRB(16, 18, 16, 8),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+              color: Theme.of(library.context).colorScheme.outlineVariant,
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: tint,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Icon(icon(id), size: 22),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          title(id),
+                          style: const TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          detail(id),
+                          style: Theme.of(library.context).textTheme.bodySmall,
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 22),
+              FilledButton(
+                onPressed: () => open(id),
+                child: const Text('Открыть материал'),
+              ),
+              const SizedBox(height: 4),
+              TextButton.icon(
+                onPressed: () => model.complete(id),
+                icon: const Icon(LucideIcons.check, size: 16),
+                label: Text(
+                  model.history.containsKey(id)
+                      ? 'Отметить повторение'
+                      : 'Отметить пройденным',
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (queue.length > 1)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(LucideIcons.listOrdered, size: 18),
+            title: const Text('Посмотреть очередь'),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text('${queue.length - 1}'),
+                const SizedBox(width: 8),
+                const Icon(LucideIcons.chevronRight, size: 16),
+              ],
+            ),
+            onTap: () => library.showPlan(_PlanPage.next),
+          ),
+      ],
+    );
+  }
+
+  Widget items(List<String> ids, {bool history = false}) {
+    if (ids.isEmpty) {
+      return empty(
+        history ? 'История пока пуста' : 'В очереди больше нет материалов',
+      );
+    }
+    return ListView.builder(
+      itemCount: ids.length,
+      itemBuilder: (_, index) {
+        final id = ids[index];
+        final status = model.history[id]?['reviewed'] == null
+            ? 'Пройдено'
+            : 'Повторено';
+        final stamp = DateTime.fromMillisecondsSinceEpoch(model.last(id));
+        final date =
+            "${stamp.day.toString().padLeft(2, '0')}.${stamp.month.toString().padLeft(2, '0')}.${stamp.year}";
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: Icon(icon(id), size: 18),
+              title: Text(title(id)),
+              subtitle: Text(history ? '$status · $date' : detail(id)),
+              onTap: () => open(id),
+              trailing: const Icon(LucideIcons.chevronRight, size: 16),
+            ),
+            if (history)
+              TextButton(
+                onPressed: () => model.toggle(id),
+                child: Text(
+                  model.queue.contains(id)
+                      ? 'Убрать из плана'
+                      : 'На повторение',
+                ),
+              ),
+            const Divider(),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget catalog() {
+    final term = library.search.text.trim().toLowerCase();
+    final groups = <String, List<String>>{};
+    for (final id in entries.keys) {
+      if ('${title(id)} ${entries[id]!.title} ${room(id)}'
+          .toLowerCase()
+          .contains(term)) {
+        (groups[entries[id]!.chatId] ??= []).add(id);
+      }
+    }
+    if (groups.isEmpty) {
+      return empty(
+        term.isEmpty ? 'В чатах пока нет материалов' : 'Ничего не найдено',
+      );
+    }
+    final selected = queue.toSet();
+    return ListView(
+      children: [
+        for (final group in groups.entries)
+          ExpansionTile(
+            key: ValueKey((term, group.key)),
+            tilePadding: EdgeInsets.zero,
+            initiallyExpanded:
+                term.isNotEmpty || group.key == groups.keys.first,
+            title: Text(room(group.value.first)),
+            children: [
+              for (final id in group.value)
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  secondary: Icon(icon(id), size: 18),
+                  title: Text(title(id)),
+                  value: selected.contains(id),
+                  subtitle: model.clips.containsKey(id)
+                      ? Text(detail(id))
+                      : model.history.containsKey(id)
+                      ? const Text('Пройдено')
+                      : null,
+                  onChanged: (_) => model.toggle(id),
+                ),
+            ],
+          ),
+      ],
+    );
+  }
+
+  Widget editor() {
+    if (queue.isEmpty) {
+      return empty('Очередь пока пуста', action: 'Выбрать материалы');
+    }
+    return ReorderableListView.builder(
+      buildDefaultDragHandles: false,
+      itemCount: queue.length,
+      onReorderItem: (a, b) => model.move(queue[a], queue[b]),
+      itemBuilder: (_, i) {
+        final id = queue[i];
+        final row = ListTile(
+          contentPadding: EdgeInsets.zero,
+          tileColor: i == 0 ? tint : null,
+          leading: ReorderableDragStartListener(
+            index: i,
+            child: const Padding(
+              padding: EdgeInsets.all(10),
+              child: Icon(LucideIcons.gripVertical, size: 18),
+            ),
+          ),
+          title: Text(title(id)),
+          subtitle: Text(detail(id)),
+          onTap: () => open(id),
+          trailing: IconButton(
+            tooltip: 'Убрать из плана',
+            icon: const Icon(LucideIcons.x, size: 17),
+            onPressed: () => model.toggle(id),
+          ),
+        );
+        return CallbackShortcuts(
+          key: ValueKey(id),
+          bindings: {
+            if (i > 0)
+              const SingleActivator(
+                LogicalKeyboardKey.arrowUp,
+                alt: true,
+              ): () =>
+                  model.move(id, queue[i - 1]),
+            if (i + 1 < queue.length)
+              const SingleActivator(
+                LogicalKeyboardKey.arrowDown,
+                alt: true,
+              ): () =>
+                  model.move(id, queue[i + 1]),
+          },
+          child: library.desktop
+              ? row
+              : Slidable(
+                  endActionPane: ActionPane(
+                    motion: const DrawerMotion(),
+                    extentRatio: .25,
+                    children: [
+                      SlidableAction(
+                        onPressed: (_) => model.toggle(id),
+                        icon: LucideIcons.x,
+                        label: 'Убрать',
+                        backgroundColor: Theme.of(
+                          library.context,
+                        ).colorScheme.error,
+                      ),
+                    ],
+                  ),
+                  child: row,
+                ),
+        );
+      },
+    );
+  }
+}

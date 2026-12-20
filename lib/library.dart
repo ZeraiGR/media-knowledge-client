@@ -11,6 +11,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'chat_forms.dart';
 import 'design.dart';
 import 'library_api.dart';
+import 'learning_plan.dart';
+import 'fragment_editor.dart' show clipTime;
 import 'record_form.dart';
 import 'posts.dart';
 import 'record_links.dart';
@@ -20,6 +22,7 @@ import 'workspace_sync.dart';
 
 part 'desktop_library.dart';
 part 'folder_settings.dart';
+part 'plan_view.dart';
 
 class VideoLibrary extends StatefulWidget {
   const VideoLibrary({
@@ -126,7 +129,7 @@ class _VideoLibraryState extends State<VideoLibrary>
   VideoEntry? watching;
   bool fullscreen = false;
   bool plan = false;
-  late final planned = prefs.getStringList('plannedVideos') ?? [];
+  late final learning = LearningPlan(api, prefs);
   bool managingFolders = false;
   bool settings = false, loading = true;
   Chat? selected;
@@ -135,6 +138,9 @@ class _VideoLibraryState extends State<VideoLibrary>
   @override
   void initState() {
     super.initState();
+    learning.addListener(() {
+      if (mounted) setState(() {});
+    });
     folder = folders.firstOrNull ?? '';
     linkChannel.setMethodCallHandler((call) async {
       if (call.method == 'incoming') await takeLink();
@@ -151,6 +157,7 @@ class _VideoLibraryState extends State<VideoLibrary>
   void dispose() {
     _timer?.cancel();
     workspace.close();
+    learning.dispose();
     WidgetsBinding.instance.removeObserver(this);
     linkChannel.setMethodCallHandler(null);
     searchFocus.dispose();
@@ -362,6 +369,7 @@ class _VideoLibraryState extends State<VideoLibrary>
         ),
       );
       unawaited(_retryStudy(entries));
+      unawaited(learning.refresh());
       if (silent &&
           error == null &&
           listEquals(
@@ -434,54 +442,33 @@ class _VideoLibraryState extends State<VideoLibrary>
     navigate(chat: visibleChats('').firstOrNull);
   }
 
-  void togglePlan(VideoEntry entry) {
-    setState(() {
-      if (!planned.remove(entry.id)) planned.add(entry.id);
-    });
-    prefs.setStringList('plannedVideos', planned);
-  }
+  _PlanPage planPage = _PlanPage.current;
 
-  bool history = false;
-  int? completed(VideoEntry entry) => prefs.getInt('completed.${entry.id}');
+  void showPlan(_PlanPage page) => setState(() {
+    search.clear();
+    planPage = page;
+  });
 
-  Future<void> completeLesson(VideoEntry entry) async {
-    if (await prefs.setInt(
-          'completed.${entry.id}',
-          DateTime.now().millisecondsSinceEpoch,
-        ) &&
-        mounted &&
-        planned.contains(entry.id)) {
-      togglePlan(entry);
+  void backFromPlan() {
+    if (planPage == _PlanPage.current) {
+      navigate(chat: desktop ? selected : null);
+    } else {
+      showPlan(_PlanPage.current);
     }
   }
-
-  void reorderPlan(List<VideoEntry> entries, int from, int to) {
-    final ids = entries.map((e) => e.id).toList();
-    ids.insert(to, ids.removeAt(from));
-    setState(() {
-      planned
-        ..clear()
-        ..addAll(ids);
-    });
-    prefs.setStringList('plannedVideos', planned);
-  }
-
-  void switchHistory(bool show) => setState(() {
-    history = show;
-    search.clear();
-  });
 
   void clearSearch() {
     searchFocus.unfocus();
     setState(search.clear);
   }
 
-  void openPlan() {
-    navigate(chat: selected);
+  void openPlan({bool manage = false}) {
+    navigate(chat: desktop ? selected : null);
     setState(() {
       plan = true;
-      history = false;
+      planPage = manage ? _PlanPage.catalog : _PlanPage.current;
     });
+    unawaited(learning.refresh());
   }
 
   void toggleSettings() => setState(() {
@@ -649,8 +636,7 @@ class _VideoLibraryState extends State<VideoLibrary>
       watching = null;
       fullscreen = false;
     }
-    planned.removeWhere(ids.contains);
-    prefs.setStringList('plannedVideos', planned);
+    learning.forget(ids);
     for (final id in ids) {
       if (prefs.containsKey('completed.$id')) prefs.remove('completed.$id');
     }
@@ -1015,6 +1001,7 @@ class _VideoLibraryState extends State<VideoLibrary>
       context,
       MaterialPageRoute(
         builder: (_) => S3Player(
+          learning: learning,
           study: study(item),
           videoId: item.id,
           format: item.format,
@@ -1033,10 +1020,12 @@ class _VideoLibraryState extends State<VideoLibrary>
     if (desktop) return _DesktopLibrary(this);
     final chat = selected;
     return PopScope(
-      canPop: !settings && chat == null,
+      canPop: !settings && !plan && chat == null,
       onPopInvokedWithResult: (popped, _) {
         if (popped) return;
-        if (managingFolders) {
+        if (plan && !settings) {
+          backFromPlan();
+        } else if (managingFolders) {
           setState(() => managingFolders = false);
         } else {
           navigate(chat: settings ? selected : null);
@@ -1068,7 +1057,11 @@ class _VideoLibraryState extends State<VideoLibrary>
                             ),
                           ),
                         Expanded(
-                          child: chat == null ? rooms() : conversation(chat),
+                          child: plan
+                              ? _PlanView(this)
+                              : chat == null
+                              ? rooms()
+                              : conversation(chat),
                         ),
                       ],
                     ),
@@ -1080,7 +1073,7 @@ class _VideoLibraryState extends State<VideoLibrary>
           onSettings: () => navigate(chat: selected, preferences: true),
           inSettings: settings,
           update: widget.updateAvailable,
-          middle: settings || showingUnfiled
+          middle: settings || plan || showingUnfiled
               ? null
               : chat == null
               ? NavAction(LucideIcons.messageSquarePlus, 'Создать чат', edit)
@@ -1159,6 +1152,11 @@ class _VideoLibraryState extends State<VideoLibrary>
             unfiled.title,
             () => navigate(chat: unfiled),
           ),
+        Preference(
+          LucideIcons.listOrdered,
+          'Мой план',
+          () => openPlan(manage: true),
+        ),
         Preference(
           LucideIcons.folder,
           'Папки',
@@ -1244,7 +1242,9 @@ class _VideoLibraryState extends State<VideoLibrary>
           minWidth: 36,
           minHeight: 36,
         ),
-        hintText: inRoom
+        hintText: plan
+            ? 'Найти материал или чат'
+            : inRoom
             ? (showingUnfiled ? 'Поиск материалов' : 'Найти в этой теме…')
             : 'Поиск чатов',
         hintStyle: TextStyle(color: colors.onSurface.withValues(alpha: .42)),
@@ -1302,6 +1302,11 @@ class _VideoLibraryState extends State<VideoLibrary>
                 padding: const EdgeInsets.symmetric(horizontal: 8),
                 child: Row(
                   children: [
+                    TextButton.icon(
+                      onPressed: openPlan,
+                      icon: const Icon(LucideIcons.listOrdered, size: 16),
+                      label: const Text('Мой план'),
+                    ),
                     for (final f in folders)
                       InkWell(
                         onTap: () => setState(() {
@@ -1460,7 +1465,7 @@ class _VideoLibraryState extends State<VideoLibrary>
     );
   }
 
-  Widget recordingCard(VideoEntry e, {int? dragIndex}) {
+  Widget recordingCard(VideoEntry e) {
     final colors = Theme.of(context).colorScheme;
     return Material(
       color: colors.surface,
@@ -1597,62 +1602,12 @@ class _VideoLibraryState extends State<VideoLibrary>
                     onPressed: () => editEntry(e),
                     icon: const Icon(LucideIcons.pencil, size: 16),
                   ),
-                  if (desktop)
-                    Expanded(
-                      child: Wrap(
-                        alignment: WrapAlignment.end,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          if (dragIndex != null)
-                            ReorderableDragStartListener(
-                              index: dragIndex,
-                              child: const MouseRegion(
-                                cursor: SystemMouseCursors.grab,
-                                child: Padding(
-                                  padding: EdgeInsets.all(10),
-                                  child: Icon(
-                                    LucideIcons.gripVertical,
-                                    size: 16,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          if (plan && !history)
-                            TextButton(
-                              onPressed: () => completeLesson(e),
-                              child: Text(
-                                completed(e) == null
-                                    ? 'Отметить пройденным'
-                                    : 'Отметить повторение',
-                              ),
-                            )
-                          else if (completed(e) case final int time)
-                            Text(
-                              'Пройдено · ${MaterialLocalizations.of(context).formatShortDate(DateTime.fromMillisecondsSinceEpoch(time))}',
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: colors.onSurfaceVariant,
-                              ),
-                            ),
-                          TextButton.icon(
-                            onPressed: () => togglePlan(e),
-                            icon: Icon(
-                              planned.contains(e.id)
-                                  ? LucideIcons.check
-                                  : LucideIcons.listPlus,
-                              size: 15,
-                            ),
-                            label: Text(
-                              planned.contains(e.id)
-                                  ? 'В плане'
-                                  : completed(e) == null
-                                  ? 'В план'
-                                  : 'На повторение',
-                            ),
-                          ),
-                        ],
-                      ),
+                  Expanded(
+                    child: Align(
+                      alignment: Alignment.centerRight,
+                      child: _PlanAction(learning, e.id),
                     ),
+                  ),
                 ],
               ),
             ],

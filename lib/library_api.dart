@@ -134,7 +134,7 @@ class LibraryApi {
             'Сократите текст поста. Размер запроса превышает 64 КиБ.',
           );
         }
-      } else if (path == 'workspace') {
+      } else if (path == 'workspace' || path == 'plan') {
         if (req.bodyBytes.length > 1 << 20) {
           throw const LibraryError('Слишком много настроек для синхронизации.');
         }
@@ -174,7 +174,9 @@ class LibraryApi {
       );
     }
     if (res.statusCode == 409 &&
-        (path.endsWith('/position') || path.endsWith('/annotations'))) {
+        (path == 'plan' ||
+            path.endsWith('/position') ||
+            path.endsWith('/annotations'))) {
       return {
         ...jsonDecode(utf8.decode(body)) as Map<String, dynamic>,
         'conflict': true,
@@ -295,6 +297,15 @@ class LibraryApi {
     }
     return result;
   }
+
+  Future<Map<String, dynamic>> plan({
+    int? since,
+    Map<String, Object>? data,
+  }) async => await _request(
+    data == null ? 'GET' : 'POST',
+    since == null ? 'plan' : 'plan?since=$since',
+    data,
+  ).timeout(const Duration(seconds: 6));
 
   Future<Map<String, dynamic>> workspace({
     int? since,

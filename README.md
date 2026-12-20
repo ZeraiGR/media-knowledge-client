@@ -65,6 +65,26 @@ The app does not fetch remote images embedded in posts.
 The player resumes at the saved position and waits for Play. The client
 can request a fresh URL for the same video on a
 stream error. Video compatibility depends on device codecs. Keep the original.
+## Learning plan (client 0.1.15, API 0.1.9)
+
+Open “Мой план” above chats on Android or in the desktop sidebar. Choose
+“Настроить” to search by chat or material. Use “В план” on a post or recording,
+or in a fragment's menu. In “Очередь” drag a grip to reorder items. Desktop
+users can also focus a row and press Alt+Up or Alt+Down. Removing an item
+from the queue keeps the original and its history.
+
+The first item is current. Opening it does not mark it complete. Mark it
+explicitly to advance. In “Пройденные” choose “На повторение” to queue
+it again. A fragment opens just its range and has its own completion status.
+
+The client imports local plannedVideos and completed.* once, then stores
+a per-server snapshot and pending changes. The active library refreshes
+GET /api/v1/plan on resume and every eight seconds. POST uses a revision.
+After a conflict the client merges independent additions, respects removals
+and keeps server order if both devices reordered. It keeps first completion
+and most recent review. Clips wait for annotation sync. Retry pending changes
+from the plan or leave the library open. Media still requires connectivity.
+
 ## Workspace sync (0.1.14, API 0.1.8)
 
 Connect the device with the preferred workspace first. Explicit local preferences
@@ -97,7 +117,7 @@ from that position. The player does not jump during playback.
 Each annotation has its own ID. Independent edits merge and simultaneous
 edits to the same entry keep both variants. Each recording has a 1 MiB JSON
 limit for its full annotation set. A connection is still needed for media
-streaming. Subtitles, the study plan and completion history stay device-local.
+streaming. Subtitles stay device-local.
 Deploy the API first. Update the device with your preferred playback position first. Older devices have no shared revision, so the first imported position wins.
 
 ## Recording tools in 0.1.10
@@ -132,10 +152,7 @@ Range playback limits the controls. It does not grant or restrict media access.
 
 The desktop workspace in this checkout opens the first chat in the selected
 folder. Right-click a chat to pin it, change its photo or edit it. Drag unpinned
-rows to reorder them. Use the gear for settings and folder order. “В план”
-adds a recording to this Mac's queue. Drag the grip to change the order.
-Completing an item moves it to “Пройденные”, where you can queue it again.
-This leaves the original intact. Plan completion is local to this Mac.
+rows to reorder them. Use the gear for settings and folder order. Open “Мой план” in the sidebar to manage your study queue.
 
 Use ⌘N for a chat, ⌘O to attach a recording, ⌘F to search the current feed,
 ⌘R to refresh and ⌘, for settings. A recording opens on the right. Drag the
@@ -234,4 +251,3 @@ excluded from chat lists, search and folder counts. Recording files stay in S3.
 
 Clients check chat and material metadata every eight seconds while active
 and once upon resume. A failed background check keeps the last good list.
-The study plan remains device-local.
