@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -223,15 +224,23 @@ Future<void> openShared(
   String title,
   Future<String> Function() playback, {
   String format = "mp4",
+  File? localFile,
 }) => Navigator.push<void>(
   context,
   MaterialPageRoute(
-    builder: (_) => _SharedPlayer(link, title, playback, format),
+    builder: (_) => _SharedPlayer(link, title, playback, format, localFile),
   ),
 );
 
 class _SharedPlayer extends StatefulWidget {
-  const _SharedPlayer(this.link, this.title, this.playback, this.format);
+  const _SharedPlayer(
+    this.link,
+    this.title,
+    this.playback,
+    this.format,
+    this.localFile,
+  );
+  final File? localFile;
   final String format;
   final RecordLink link;
   final String title;
@@ -265,14 +274,19 @@ class _SharedPlayerState extends State<_SharedPlayer> with RouteAware {
 
   Future<void> load() async {
     try {
-      final uri = storageUri(
-        await widget.playback(),
-        videoId: widget.link.id,
-        format: widget.format,
-      );
+      final local = widget.localFile;
+      final uri = local == null
+          ? storageUri(
+              await widget.playback(),
+              videoId: widget.link.id,
+              format: widget.format,
+            )
+          : null;
       if (!mounted) return;
-      if (uri == null) throw const FormatException();
-      final p = player = VideoPlayerController.networkUrl(uri);
+      if (local == null && uri == null) throw const FormatException();
+      final p = player = local != null
+          ? VideoPlayerController.file(local)
+          : VideoPlayerController.networkUrl(uri!);
       await p.initialize().timeout(const Duration(seconds: 25));
       if (!mounted) return;
       if (last > p.value.duration.inMilliseconds || widget.link.start >= last) {

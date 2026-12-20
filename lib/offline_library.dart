@@ -1,0 +1,235 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
+import 'package:path_provider/path_provider.dart';
+
+import 'library_api.dart';
+import 's3_player.dart' show storageUri;
+
+class OfflineCopy {
+  OfflineCopy(this.entry, this.file);
+  VideoEntry entry;
+  final File file;
+  File get part => File('${file.path}.part');
+  File get metadata => File('${file.path}.json');
+  int received = 0;
+  bool complete = false;
+  String? error;
+  Completer<void>? _abort;
+  bool get busy => _abort != null;
+  void pause() {
+    if (_abort?.isCompleted == false) _abort!.complete();
+  }
+}
+
+class OfflineLibrary extends ChangeNotifier {
+  OfflineLibrary(this.api, {Future<Directory> Function()? directory})
+    : _directory = directory ?? getApplicationSupportDirectory;
+
+  final LibraryApi api;
+  final Future<Directory> Function() _directory;
+  final copies = <String, OfflineCopy>{};
+  bool _closed = false;
+  String? error;
+  late final Future<void> ready = _restore();
+  late Directory _root;
+
+  void _changed() {
+    if (!_closed) notifyListeners();
+  }
+
+  OfflineCopy? _copy(VideoEntry entry) {
+    if (!RegExp(r'^[a-f0-9]{32}$').hasMatch(entry.id) ||
+        (!entry.isPost &&
+            (!mediaTypes.containsKey(entry.format) || entry.bytes <= 0))) {
+      return null;
+    }
+    return OfflineCopy(
+      entry,
+      File('${_root.path}/${entry.id}.${entry.format}'),
+    );
+  }
+
+  Future<void> _restore() async {
+    try {
+      final scope = base64Url.encode(utf8.encode(api.origin.origin));
+      _root = Directory('${(await _directory()).path}/downloads/$scope');
+      if (!await _root.exists()) return;
+      await for (final file in _root.list(followLinks: false)) {
+        if (_closed) return;
+        if (file is! File || !file.path.endsWith('.json')) continue;
+        try {
+          final entry = VideoEntry.fromJson(
+            jsonDecode(await file.readAsString()),
+          );
+          final copy = _copy(entry);
+          if (copy == null || copy.metadata.path != file.path) continue;
+          if (await copy.file.exists() &&
+              await copy.file.length() == entry.bytes) {
+            copy.complete = true;
+            copy.received = entry.bytes;
+          } else if (await copy.part.exists()) {
+            copy.received = await copy.part.length();
+          }
+          copies[entry.id] = copy;
+        } on Object {
+          // An unreadable sidecar must not hide other downloads.
+          continue;
+        }
+      }
+      _changed();
+    } on Object {
+      error = 'Не удалось открыть хранилище устройства.';
+      _changed();
+    }
+  }
+
+  File? local(String id) {
+    final copy = copies[id];
+    return copy != null && copy.complete ? copy.file : null;
+  }
+
+  Future<void> download(VideoEntry item) async {
+    await ready;
+    if (_closed || error != null) return;
+    final copy = copies[item.id] ?? _copy(item);
+    if (copy == null || copy.busy || copy.complete) return;
+    copies[item.id] = copy;
+    final cancel = copy._abort = Completer<void>();
+    copy.error = null;
+    _changed();
+    try {
+      await _root.create(recursive: true);
+      final entry = copy.entry;
+      final post = entry.isPost ? await api.post(entry.id) : null;
+      final bytes = post == null ? null : utf8.encode(post.description);
+      final expected = bytes?.length ?? entry.bytes;
+      if (cancel.isCompleted) return;
+      if (!await copy.metadata.exists() || entry.isPost) {
+        final temp = File('${copy.metadata.path}.tmp');
+        await temp.writeAsString(
+          jsonEncode({
+            'id': entry.id,
+            'chatId': entry.chatId,
+            'title': post?.title ?? entry.title,
+            'description': entry.isPost ? '' : entry.description,
+            'bytes': expected,
+            'format': entry.format,
+          }),
+          flush: true,
+        );
+        await temp.rename(copy.metadata.path);
+      }
+      if (bytes != null) {
+        await copy.part.writeAsBytes(bytes, flush: true);
+      } else {
+        await _transfer(copy, cancel);
+      }
+      if (cancel.isCompleted) return;
+      if (await copy.part.length() != expected) throw const FormatException();
+      await copy.part.rename(copy.file.path);
+      if (post != null) {
+        copy.entry = VideoEntry(
+          entry.id,
+          post.title,
+          expected,
+          chatId: entry.chatId,
+          format: 'post',
+        );
+      }
+      copy.received = expected;
+      copy.complete = true;
+    } on Object {
+      if (!cancel.isCompleted) {
+        copy.error =
+            'Загрузка прервалась. Проверьте подключение и свободное место.';
+      }
+    } finally {
+      if (!cancel.isCompleted) cancel.complete();
+      copy._abort = null;
+      _changed();
+    }
+  }
+
+  Future<void> _transfer(OfflineCopy copy, Completer<void> cancel) async {
+    final entry = copy.entry;
+    final url = storageUri(
+      await api.playback(entry.id),
+      videoId: entry.id,
+      format: entry.format,
+    );
+    if (url == null) throw const FormatException();
+    if (cancel.isCompleted) return;
+    final part = copy.part;
+    var start = await part.exists() ? await part.length() : 0;
+    if (start >= entry.bytes) start = 0;
+    final request = http.AbortableRequest(
+      'GET',
+      url,
+      abortTrigger: cancel.future,
+    )..followRedirects = false;
+    if (start > 0) request.headers['Range'] = 'bytes=$start-';
+    final response = await api.client
+        .send(request)
+        .timeout(const Duration(seconds: 25));
+    if (response.statusCode == 200) start = 0;
+    final range = 'bytes $start-${entry.bytes - 1}/${entry.bytes}';
+    if (!(response.statusCode == 200 ||
+            (response.statusCode == 206 &&
+                response.headers['content-range'] == range)) ||
+        (response.contentLength != null &&
+            response.contentLength != entry.bytes - start)) {
+      await response.stream.listen(null).cancel();
+      throw const FormatException();
+    }
+    final sink = await part.open(
+      mode: start > 0 ? FileMode.append : FileMode.write,
+    );
+    copy.received = start;
+    final timer = Stopwatch()..start();
+    try {
+      await for (final chunk in response.stream.timeout(
+        const Duration(seconds: 30),
+      )) {
+        if (cancel.isCompleted) return;
+        if (copy.received + chunk.length > entry.bytes) {
+          throw const FormatException();
+        }
+        await sink.writeFrom(chunk);
+        copy.received += chunk.length;
+        if (timer.elapsedMilliseconds >= 150) {
+          _changed();
+          timer.reset();
+        }
+      }
+      await sink.flush();
+    } finally {
+      await sink.close();
+    }
+  }
+
+  Future<void> remove(OfflineCopy copy) async {
+    if (copy.busy) return;
+    try {
+      for (final file in [copy.file, copy.part, copy.metadata]) {
+        if (await file.exists()) await file.delete();
+      }
+      copies.remove(copy.entry.id);
+    } on FileSystemException {
+      copy.error = 'Закройте запись и повторите удаление.';
+    }
+    _changed();
+  }
+
+  @override
+  void dispose() {
+    _closed = true;
+    for (final copy in copies.values) {
+      copy.pause();
+    }
+    super.dispose();
+  }
+}

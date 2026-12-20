@@ -69,6 +69,7 @@ class S3Player extends StatefulWidget {
     this.requestLink,
     this.study,
     this.learning,
+    this.localFile,
     this.editRecording,
     this.videoId,
     this.format = 'mp4',
@@ -79,6 +80,7 @@ class S3Player extends StatefulWidget {
     this.title = 'Тестовая запись',
   });
   final LearningPlan? learning;
+  final File? localFile;
   final StudySync? study;
   final Future<String> Function()? requestLink;
   final String? videoId;
@@ -221,7 +223,10 @@ class _S3PlayerState extends State<S3Player>
           ? widget.study?.refresh(open: true)
           : null;
       final request = widget.requestLink;
-      final input = request == null
+      final local = widget.localFile;
+      final input = local != null
+          ? ''
+          : request == null
           ? _input.text
           : await request().timeout(const Duration(seconds: 35));
       if (!mounted) return;
@@ -230,22 +235,30 @@ class _S3PlayerState extends State<S3Player>
         videoId: widget.videoId,
         format: widget.format,
       );
-      if (uri == null) {
+      if (local == null && uri == null) {
         if (request != null) throw StateError('Signing unavailable');
         _error =
             'Нужна временная ссылка на тестовую запись в Yandex Object Storage.';
         return;
       }
       _input.clear();
-      final key = progressKey(uri);
+      final key = local == null
+          ? progressKey(uri!)
+          : 'video.positionMs.${widget.videoId}.${widget.format}';
       if (request != null && _key != null && key != _key) {
         throw StateError('Unexpected video');
       }
       _prefs ??= await SharedPreferences.getInstance();
       if (!mounted) return;
-      final player = _player = VideoPlayerController.networkUrl(uri);
+      final player = _player = local == null
+          ? VideoPlayerController.networkUrl(uri!)
+          : VideoPlayerController.file(local);
       await player.initialize().timeout(const Duration(seconds: 25));
-      await studyReady;
+      if (local == null) {
+        await studyReady;
+      } else {
+        unawaited(studyReady);
+      }
       if (!mounted) return;
       _reloadTimeline();
       if (_key != key) {
@@ -318,7 +331,9 @@ class _S3PlayerState extends State<S3Player>
     if (_fullscreen) _setFullscreen(false);
     _releasePlayer();
     setState(() {
-      _error = widget.requestLink != null
+      _error = widget.localFile != null
+          ? 'Не удалось открыть копию. Удалите её с устройства и скачайте заново.'
+          : widget.requestLink != null
           ? 'Не удалось воспроизвести запись. Проверьте сеть и запросите новую ссылку.'
           : 'Не удалось воспроизвести запись. Проверьте сеть и вставьте свежую ссылку.';
     });
@@ -428,6 +443,7 @@ class _S3PlayerState extends State<S3Player>
         frameSource: widget.audio
             ? null
             : () async {
+                if (widget.localFile != null) return widget.localFile!.path;
                 final link =
                     await widget.requestLink?.call() ?? player.dataSource;
                 return storageUri(

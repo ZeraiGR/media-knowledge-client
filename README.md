@@ -65,6 +65,27 @@ The app does not fetch remote images embedded in posts.
 The player resumes at the saved position and waits for Play. The client
 can request a fresh URL for the same video on a
 stream error. Video compatibility depends on device codecs. Keep the original.
+## Offline copies (client 0.1.16)
+
+Choose “Скачать на устройство” from a recording or post menu. “Настройки” →
+“Скачанные” shows complete and partial copies, their combined size, pause,
+resume and local removal. A downloaded post is a read-only snapshot. To
+refresh it, remove that copy and download the post again. Removing a local
+copy does not delete the original, bookmarks or viewing history. Local copies
+remain on that device until removed, even after the original leaves a chat.
+
+Files are stored in the application's support directory under downloads,
+separated by server origin. A JSON file holds the material metadata. Media
+streams directly from a validated S3 URL to a partial file. The signed URL
+is never persisted. After a restart press resume to request a fresh URL.
+The client verifies the byte range and length before making a file playable.
+On a full response it restarts from zero. Keep the application open during
+downloads. This version does not reserve free space or download in the background.
+
+Local playback uses the same position and annotation keys as streaming.
+Open the library with Tailscale after reconnecting to sync pending changes.
+The full chat catalog, media uploads and cloud edits still require the API.
+
 ## Learning plan (client 0.1.15, API 0.1.9)
 
 Open “Мой план” above chats on Android or in the desktop sidebar. Choose

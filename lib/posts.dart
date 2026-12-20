@@ -45,6 +45,7 @@ class PostPage extends StatefulWidget {
     required this.chatId,
     required this.id,
     required this.editing,
+    this.localPost,
     required this.onSaved,
     required this.prefs,
     required this.follow,
@@ -53,6 +54,7 @@ class PostPage extends StatefulWidget {
   final String chatId;
   final String? id;
   final bool editing;
+  final VideoEntry? localPost;
   final SharedPreferences prefs;
   final ValueChanged<VideoEntry> onSaved;
   final ValueChanged<String> follow;
@@ -74,7 +76,12 @@ class _PostPageState extends State<PostPage> {
   @override
   void initState() {
     super.initState();
-    if (widget.id != null) load();
+    if (widget.localPost != null) {
+      saved = widget.localPost;
+      fill();
+    } else if (widget.id != null) {
+      load();
+    }
   }
 
   void fill() {
@@ -402,6 +409,8 @@ class _PostPageState extends State<PostPage> {
           title: Text(
             preview
                 ? 'Предпросмотр'
+                : widget.localPost != null
+                ? 'Скачанный пост'
                 : !editing
                 ? 'Пост'
                 : widget.id == null
@@ -409,7 +418,7 @@ class _PostPageState extends State<PostPage> {
                 : 'Редактировать пост',
             style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
           ),
-          actions: !editing && saved != null
+          actions: !editing && saved != null && widget.localPost == null
               ? [
                   IconButton(
                     tooltip: 'Поделиться постом',

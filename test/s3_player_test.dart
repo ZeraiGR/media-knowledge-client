@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -292,6 +293,34 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Деталь урока'), findsOneWidget);
       expect(find.text('1:29'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'A downloaded recording opens without a signed URL and resumes at its original position',
+    (tester) async {
+      final videoId = 'a' * 32;
+      SharedPreferences.setMockInitialValues({
+        'video.positionMs.$videoId.mp4': 89000,
+      });
+      var signed = false;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: S3Player(
+            videoId: videoId,
+            localFile: File('/tmp/$videoId.mp4'),
+            requestLink: () async {
+              signed = true;
+              throw const SocketException('offline');
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(signed, isFalse);
+      expect(find.text('01:29'), findsOneWidget);
+      expect(player.position, const Duration(seconds: 89));
       await tester.pumpWidget(const SizedBox());
     },
   );

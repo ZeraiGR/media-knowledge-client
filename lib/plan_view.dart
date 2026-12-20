@@ -44,6 +44,9 @@ class _PlanAction extends StatelessWidget {
 
 class _PlanView extends StatelessWidget {
   _PlanView(this.library) {
+    for (final copy in library.downloads.copies.values) {
+      if (copy.complete) entries[copy.entry.id] = copy.entry;
+    }
     for (final item in library.videos) {
       entries[item.id] = item;
     }
@@ -101,6 +104,7 @@ class _PlanView extends StatelessWidget {
         title(id),
         () => library.api.playback(item.id),
         format: item.format,
+        localFile: library.downloads.local(item.id),
       );
     }
   }

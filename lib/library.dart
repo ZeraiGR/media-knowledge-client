@@ -12,6 +12,7 @@ import 'chat_forms.dart';
 import 'design.dart';
 import 'library_api.dart';
 import 'learning_plan.dart';
+import 'offline_library.dart';
 import 'fragment_editor.dart' show clipTime;
 import 'record_form.dart';
 import 'posts.dart';
@@ -23,6 +24,7 @@ import 'workspace_sync.dart';
 part 'desktop_library.dart';
 part 'folder_settings.dart';
 part 'plan_view.dart';
+part 'downloads_view.dart';
 
 class VideoLibrary extends StatefulWidget {
   const VideoLibrary({
@@ -49,6 +51,7 @@ class VideoLibrary extends StatefulWidget {
 class _VideoLibraryState extends State<VideoLibrary>
     with WidgetsBindingObserver {
   late final api = LibraryApi(widget.origin, widget.client);
+  late final downloads = OfflineLibrary(api);
   late final workspace = WorkspaceSync(api, prefs, onChanged: applyWorkspace);
   bool _firstWorkspace = true;
 
@@ -138,6 +141,11 @@ class _VideoLibraryState extends State<VideoLibrary>
   @override
   void initState() {
     super.initState();
+    unawaited(
+      downloads.ready.then((_) {
+        if (mounted && downloads.copies.isNotEmpty) setState(() {});
+      }),
+    );
     learning.addListener(() {
       if (mounted) setState(() {});
     });
@@ -157,6 +165,7 @@ class _VideoLibraryState extends State<VideoLibrary>
   void dispose() {
     _timer?.cancel();
     workspace.close();
+    downloads.dispose();
     learning.dispose();
     WidgetsBinding.instance.removeObserver(this);
     linkChannel.setMethodCallHandler(null);
@@ -417,6 +426,8 @@ class _VideoLibraryState extends State<VideoLibrary>
         setState(
           () => error = e is LibraryError
               ? e.message
+              : downloads.copies.isNotEmpty
+              ? 'Медиатека недоступна. Скачанные материалы можно открыть без сети.'
               : 'Не удалось открыть список. Проверьте подключение к Tailscale.',
         );
       }
@@ -945,9 +956,14 @@ class _VideoLibraryState extends State<VideoLibrary>
   }
 
   Future<void> composePost() => showPost(null, edit: true);
-  Future<void> showPost(VideoEntry? item, {bool edit = false}) async {
+  Future<void> showPost(
+    VideoEntry? item, {
+    bool edit = false,
+    bool local = false,
+  }) async {
     final chatId = item?.chatId ?? selected!.id;
     final page = PostPage(
+      localPost: local ? item : null,
       api: api,
       chatId: chatId,
       id: item?.id,
@@ -990,7 +1006,12 @@ class _VideoLibraryState extends State<VideoLibrary>
 
   void play(VideoEntry item) {
     if (item.isPost) {
-      showPost(item);
+      if (downloads.local(item.id) != null &&
+          !videos.any((v) => v.id == item.id)) {
+        openDownloaded(downloads.copies[item.id]!);
+      } else {
+        showPost(item);
+      }
       return;
     }
     if (desktop) {
@@ -1002,6 +1023,7 @@ class _VideoLibraryState extends State<VideoLibrary>
       MaterialPageRoute(
         builder: (_) => S3Player(
           learning: learning,
+          localFile: downloads.local(item.id),
           study: study(item),
           videoId: item.id,
           format: item.format,
@@ -1145,6 +1167,7 @@ class _VideoLibraryState extends State<VideoLibrary>
           profile,
           leading: profilePhoto == null ? null : portrait(15),
         ),
+        Preference(LucideIcons.download, 'Скачанные', showDownloads),
         Preference(LucideIcons.link, 'Открыть по ссылке', pasteLink),
         if (hasUnfiled)
           Preference(
@@ -1284,6 +1307,59 @@ class _VideoLibraryState extends State<VideoLibrary>
     return visible;
   }
 
+  void downloadEntry(VideoEntry item) {
+    unawaited(downloads.download(item));
+    if (!item.isPost) unawaited(study(item).refresh(open: true));
+    showDownloads();
+  }
+
+  Future<void> openDownloaded(OfflineCopy copy) async {
+    final e = copy.entry;
+    if (!e.isPost) {
+      play(e);
+      return;
+    }
+    try {
+      final body = await copy.file.readAsString();
+      if (mounted) {
+        await showPost(
+          VideoEntry(
+            e.id,
+            e.title,
+            e.bytes,
+            chatId: e.chatId,
+            description: body,
+            format: e.format,
+          ),
+          local: true,
+        );
+      }
+    } on FileSystemException {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Не удалось открыть копию поста. Скачайте его заново.',
+            ),
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> showDownloads() async {
+    await downloads.ready;
+    if (!mounted) return;
+    final copy = await panel<OfflineCopy>(
+      context,
+      'Скачанные',
+      _DownloadsView(this),
+    );
+    if (!mounted) return;
+    setState(() {});
+    if (copy != null) await openDownloaded(copy);
+  }
+
   Widget rooms() {
     final colors = Theme.of(context).colorScheme;
     final query = search.text.toLowerCase().trim();
@@ -1294,6 +1370,12 @@ class _VideoLibraryState extends State<VideoLibrary>
           padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
           child: searchField(false),
         ),
+        if ((error != null || loading) && downloads.copies.isNotEmpty)
+          TextButton.icon(
+            onPressed: showDownloads,
+            icon: const Icon(LucideIcons.download),
+            label: const Text('Скачанные'),
+          ),
         Row(
           children: [
             Expanded(
@@ -1507,13 +1589,25 @@ class _VideoLibraryState extends State<VideoLibrary>
                   ),
                   SizedBox.square(
                     dimension: 44,
-                    child: ActionDots(e.isPost ? 'Меню поста' : 'Меню записи', [
-                      (
-                        LucideIcons.trash2,
-                        e.isPost ? 'Удалить пост' : 'Удалить запись',
-                        () => removeEntry(e),
-                      ),
-                    ]),
+                    child: ListenableBuilder(
+                      listenable: downloads,
+                      builder: (context, _) =>
+                          ActionDots(e.isPost ? 'Меню поста' : 'Меню записи', [
+                            if (downloads.copies.containsKey(e.id))
+                              (LucideIcons.download, 'Скачанные', showDownloads)
+                            else
+                              (
+                                LucideIcons.download,
+                                'Скачать на устройство',
+                                () => downloadEntry(e),
+                              ),
+                            (
+                              LucideIcons.trash2,
+                              e.isPost ? 'Удалить пост' : 'Удалить запись',
+                              () => removeEntry(e),
+                            ),
+                          ]),
+                    ),
                   ),
                 ],
               ),

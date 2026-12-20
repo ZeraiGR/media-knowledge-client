@@ -101,6 +101,14 @@ class _DesktopLibrary extends StatelessWidget {
                                       icon: const Icon(LucideIcons.refreshCw),
                                     ),
                                   ),
+                                if ((library.error != null ||
+                                        library.loading) &&
+                                    library.downloads.copies.isNotEmpty)
+                                  TextButton.icon(
+                                    onPressed: library.showDownloads,
+                                    icon: const Icon(LucideIcons.download),
+                                    label: const Text('Скачанные'),
+                                  ),
                                 if (library.plan)
                                   Expanded(child: _PlanView(library))
                                 else if (chat != null)
@@ -137,6 +145,7 @@ class _DesktopLibrary extends StatelessWidget {
                     child: S3Player(
                       key: ValueKey(open.id),
                       learning: library.learning,
+                      localFile: library.downloads.local(open.id),
                       study: library.study(open),
                       title: open.title,
                       videoId: open.id,
