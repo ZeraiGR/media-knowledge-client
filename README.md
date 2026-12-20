@@ -66,6 +66,17 @@ The player resumes at the saved position and waits for Play. The client
 can request a fresh URL for the same video on a
 stream error. Video compatibility depends on device codecs. Keep the original.
 
+## Correcting a transcript (client 0.1.21)
+
+Open “Транскрипция” and click the pencil beside a cue. Saving a correction
+preserves the timestamp and refreshes the chat search on this device. Closing
+the editor discards the draft. Replacing the complete transcript replaces
+manual edits after confirmation.
+
+If the public GitHub API reports a rate limit, the client resolves the
+stable release on github.com. It only accepts a redirect to this repository's
+stable version tag and checks the manifest version against that tag.
+
 ## Local speech recognition on macOS (client 0.1.20)
 
 In the packaged app on macOS 13.3 or later, download a recording as the

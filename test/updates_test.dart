@@ -78,10 +78,12 @@ void main() {
         '$source/tag/v0.1.21',
       ]) {
         final client = MockClient((request) async {
-          if (request.url.host == 'api.github.com')
+          if (request.url.host == 'api.github.com') {
             return http.Response('{}', 429);
-          if (request.url.toString() == '$source/latest')
+          }
+          if (request.url.toString() == '$source/latest') {
             return http.Response('', 302, headers: {'location': location});
+          }
           expect(
             request.url.toString(),
             '$source/download/v0.1.21/update-manifest.json',

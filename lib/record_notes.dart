@@ -270,9 +270,62 @@ class _RecordNotesState extends State<RecordNotes> {
   String? phase;
   double? fraction;
 
-  Future<void> saveTranscript(List<Annotation> rows) async {
+  Future<void> correctCue(int index) async {
+    final original = transcript[index];
+    final id = widget.id;
+    var draft = original['name'] as String;
+    final value = await panel<String>(
+      context,
+      'Исправить реплику',
+      StatefulBuilder(
+        builder: (ctx, update) {
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              FieldLabel('Начало · ${clipTime(original['ms'])}'),
+              TextFormField(
+                initialValue: original['name'],
+                autofocus: true,
+                minLines: 2,
+                maxLines: 6,
+                decoration: const InputDecoration(hintText: 'Текст реплики'),
+                onChanged: (text) => update(() => draft = text.trim()),
+              ),
+              const SizedBox(height: 16),
+              FilledButton(
+                onPressed: draft.isEmpty || draft == original['name']
+                    ? null
+                    : () => Navigator.pop(ctx, draft),
+                child: const Text('Сохранить'),
+              ),
+            ],
+          );
+        },
+      ),
+      bottom: true,
+    );
+    if (!mounted || value == null || value == original['name']) return;
+    if (widget.id != id ||
+        index >= transcript.length ||
+        transcript[index] != original) {
+      return failure('Транскрипция изменилась. Откройте реплику ещё раз.');
+    }
+    final rows = [...transcript];
+    rows[index] = {...original, 'name': value};
+    try {
+      await saveTranscript(rows, replaceAll: false);
+    } catch (_) {
+      failure('Не удалось сохранить исправление.');
+    }
+  }
+
+  Future<void> saveTranscript(
+    List<Annotation> rows, {
+    bool replaceAll = true,
+  }) async {
     if (!mounted) return;
-    if (transcript.isNotEmpty) {
+    if (replaceAll && transcript.isNotEmpty) {
       final confirmed = await panel<bool>(
         context,
         'Заменить транскрипцию?',
@@ -689,7 +742,15 @@ class _RecordNotesState extends State<RecordNotes> {
                           );
                         },
                       )
-                    else if (tab != 3) ...[
+                    else if (tab == 3)
+                      IconButton(
+                        tooltip: 'Исправить реплику',
+                        onPressed: speech == null
+                            ? () => correctCue(index - 1)
+                            : null,
+                        icon: const Icon(LucideIcons.pencil, size: 16),
+                      )
+                    else ...[
                       IconButton(
                         tooltip: [
                           'Редактировать заметку',
