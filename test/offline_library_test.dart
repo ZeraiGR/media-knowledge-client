@@ -54,6 +54,25 @@ void main() {
     return model;
   }
 
+  test('Network retry refreshes the link and uses one copy', () async {
+    final device1 = await device();
+    final store = OfflineLibrary(
+      device1.api,
+      directory: () async => dir,
+      retryDelays: const [Duration.zero],
+    );
+    addTearDown(store.dispose);
+    var attempts = 0;
+    storage = (_) {
+      if (attempts++ == 0) throw const SocketException('offline');
+      return http.Response.bytes([1, 2, 3, 4, 5, 6], 200);
+    };
+    await store.download(video);
+    expect(store.copies.length, 1);
+    expect(await store.local(id)!.length(), 6);
+    expect(requests.length, 4);
+  });
+
   test('Five clips reuse two originals after offline restart', () async {
     const second = VideoEntry('aa0000000000000000000000000000cc', 'Вторая', 6);
     const clips = [video, second, video, second, video];

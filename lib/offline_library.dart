@@ -27,8 +27,16 @@ class OfflineCopy {
 }
 
 class OfflineLibrary extends ChangeNotifier {
-  OfflineLibrary(this.api, {Future<Directory> Function()? directory})
-    : _directory = directory ?? getApplicationSupportDirectory;
+  OfflineLibrary(
+    this.api, {
+    Future<Directory> Function()? directory,
+    this.retryDelays = const [
+      Duration(seconds: 2),
+      Duration(seconds: 5),
+      Duration(seconds: 15),
+      Duration(seconds: 30),
+    ],
+  }) : _directory = directory ?? getApplicationSupportDirectory;
 
   final LibraryApi api;
   final Future<Directory> Function() _directory;
@@ -94,6 +102,22 @@ class OfflineLibrary extends ChangeNotifier {
   }
 
   static const channel = MethodChannel('media_knowledge/downloads');
+  final List<Duration> retryDelays;
+  bool foregroundOnly = false;
+  int _workers = 0;
+
+  Future<void> _background(bool start) async {
+    if (!Platform.isAndroid) return;
+    if (start ? ++_workers != 1 : --_workers != 0) return;
+    try {
+      await channel.invokeMethod<void>(start ? 'start' : 'stop');
+      foregroundOnly = false;
+    } on Object {
+      foregroundOnly = start;
+    }
+    _changed();
+  }
+
   String? activeGroup;
   String? _current;
   bool _paused = false;
@@ -134,6 +158,7 @@ class OfflineLibrary extends ChangeNotifier {
     _paused = false;
     _changed();
     try {
+      await _background(true);
       int? available;
       try {
         await _root.create(recursive: true);
@@ -159,6 +184,7 @@ class OfflineLibrary extends ChangeNotifier {
     } on FileSystemException {
       error = 'Не удалось открыть хранилище устройства.';
     } finally {
+      await _background(false);
       activeGroup = null;
       _current = null;
       _changed();
@@ -175,6 +201,7 @@ class OfflineLibrary extends ChangeNotifier {
     copy.error = null;
     _changed();
     try {
+      await _background(true);
       await _root.create(recursive: true);
       final entry = copy.entry;
       final post = entry.isPost ? await api.post(entry.id) : null;
@@ -199,7 +226,28 @@ class OfflineLibrary extends ChangeNotifier {
       if (bytes != null) {
         await copy.part.writeAsBytes(bytes, flush: true);
       } else {
-        await _transfer(copy, cancel);
+        for (var attempt = 0; !cancel.isCompleted; attempt++) {
+          try {
+            await _transfer(copy, cancel);
+            break;
+          } on Object catch (e) {
+            if (attempt >= retryDelays.length ||
+                !(e is SocketException ||
+                    e is TimeoutException ||
+                    e is http.ClientException ||
+                    e is HttpException)) {
+              rethrow;
+            }
+            if (cancel.isCompleted) return;
+            copy.error = 'Нет связи. Повторяем скачивание…';
+            _changed();
+            await Future.any([
+              cancel.future,
+              Future<void>.delayed(retryDelays[attempt]),
+            ]);
+            copy.error = null;
+          }
+        }
       }
       if (cancel.isCompleted) return;
       if (await copy.part.length() != expected) throw const FormatException();
@@ -222,6 +270,7 @@ class OfflineLibrary extends ChangeNotifier {
       }
     } finally {
       if (!cancel.isCompleted) cancel.complete();
+      await _background(false);
       copy._abort = null;
       _changed();
     }

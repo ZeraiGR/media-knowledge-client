@@ -53,12 +53,29 @@ class MainActivity : FlutterActivity() {
         var avatarsCleaned = false
     }
 
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        stopService(Intent(this, DownloadService::class.java))
+        super.cleanUpFlutterEngine(flutterEngine)
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
         if (intent.action == Intent.ACTION_VIEW) pendingLink = intent.dataString
         MethodChannel(messenger, "media_knowledge/downloads").setMethodCallHandler { call, result ->
             when (call.method) {
+                "start" -> {
+                    val service = Intent(this, DownloadService::class.java)
+                    runCatching {
+                        if (Build.VERSION.SDK_INT >= 26) startForegroundService(service)
+                        else startService(service)
+                    }.onSuccess { result.success(null) }
+                        .onFailure { result.error("unavailable", null, null) }
+                }
+                "stop" -> {
+                    stopService(Intent(this, DownloadService::class.java))
+                    result.success(null)
+                }
                 "free" -> result.success(applicationContext.filesDir.usableSpace)
                 else -> result.notImplemented()
             }

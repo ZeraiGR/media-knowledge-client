@@ -22,6 +22,10 @@ class _DownloadsView extends StatelessWidget {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (model.foregroundOnly)
+              const Text(
+                'Оставьте приложение открытым для завершения скачивания.',
+              ),
             if (model.error != null)
               Text(model.error!)
             else if (copies.isEmpty)
@@ -68,6 +72,8 @@ class _DownloadsView extends StatelessWidget {
                       IconButton(
                         tooltip: copy.complete
                             ? 'Открыть'
+                            : copy.error != null
+                            ? 'Повторить скачивание'
                             : 'Продолжить скачивание',
                         icon: Icon(
                           copy.complete
