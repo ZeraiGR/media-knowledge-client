@@ -9,6 +9,7 @@ import 'package:video_player/video_player.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'design.dart';
 import 'record_notes.dart';
+import 'local_speech.dart';
 import 'learning_plan.dart';
 import 'study_sync.dart';
 import 'record_timeline.dart';
@@ -894,6 +895,8 @@ class _S3PlayerState extends State<S3Player>
             Expanded(
               flex: 6,
               child: RecordNotes(
+                localPath: widget.localFile?.path,
+                newSpeech: LocalSpeech.available ? LocalSpeech.new : null,
                 learning: widget.learning,
                 saveNotes: widget.study?.saveNotes,
                 readerNotes: widget.study?.isReader == true

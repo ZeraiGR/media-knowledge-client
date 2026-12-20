@@ -10,6 +10,7 @@ import 'record_timeline.dart';
 import 'record_tabs.dart';
 import 'transcript_search.dart';
 import 'learning_plan.dart';
+import 'local_speech.dart';
 
 class RecordNotes extends StatefulWidget {
   const RecordNotes({
@@ -29,6 +30,8 @@ class RecordNotes extends StatefulWidget {
     this.onEdit,
     this.saveNotes,
     this.readerNotes,
+    this.localPath,
+    this.newSpeech,
     this.onTranscriptChanged,
     this.learning,
   });
@@ -40,6 +43,8 @@ class RecordNotes extends StatefulWidget {
   final int? initialTab;
   final ValueChanged<int> onTab;
   final VoidCallback onChanged;
+  final String? localPath;
+  final LocalSpeech Function()? newSpeech;
   final VoidCallback? onTranscriptChanged;
   final VoidCallback? onEdit;
   final ValueChanged<Annotation?> share;
@@ -99,6 +104,7 @@ class _RecordNotesState extends State<RecordNotes> {
 
   @override
   void dispose() {
+    speech?.cancel();
     RecordTabs.changes(widget.prefs).removeListener(_reloadTabs);
     scroll.dispose();
     super.dispose();
@@ -260,6 +266,112 @@ class _RecordNotesState extends State<RecordNotes> {
     }
   }
 
+  LocalSpeech? speech;
+  String? phase;
+  double? fraction;
+
+  Future<void> saveTranscript(List<Annotation> rows) async {
+    if (!mounted) return;
+    if (transcript.isNotEmpty) {
+      final confirmed = await panel<bool>(
+        context,
+        'Заменить транскрипцию?',
+        Builder(
+          builder: (ctx) => FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Заменить'),
+          ),
+        ),
+        bottom: true,
+      );
+      if (confirmed != true || !mounted) return;
+    }
+    if (!await widget.prefs.setStringList(
+      transcriptKey,
+      rows.map(jsonEncode).toList(),
+    )) {
+      throw const FormatException();
+    }
+    if (mounted) {
+      setState(() => transcript = rows);
+      widget.onTranscriptChanged?.call();
+    }
+  }
+
+  Future<bool> confirmModel() async {
+    if (!mounted) return false;
+    return await panel<bool>(
+          context,
+          'Распознавание на Mac',
+          Builder(
+            builder: (ctx) => Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text(
+                  'Для русского языка нужна модель Whisper base. Она загрузится один раз с Hugging Face. Запись и текст останутся на этом Mac.',
+                ),
+                const SizedBox(height: 16),
+                FilledButton(
+                  onPressed: () => Navigator.pop(ctx, true),
+                  child: const Text('Скачать модель · 141 МиБ'),
+                ),
+              ],
+            ),
+          ),
+          bottom: true,
+        ) ??
+        false;
+  }
+
+  Future<void> recognize() async {
+    if (speech != null || widget.localPath == null) return;
+    final task = widget.newSpeech!();
+    final id = widget.id;
+    setState(() {
+      speech = task;
+      phase = 'Подготовка';
+      fraction = null;
+    });
+    void update(String label, double percent) {
+      if (!mounted || speech != task) return;
+      if (phase == label &&
+          fraction != null &&
+          (fraction! * 100).floor() == (percent * 100).floor()) {
+        return;
+      }
+      setState(() {
+        phase = label;
+        fraction = percent;
+      });
+    }
+
+    try {
+      final rows = await task.run(
+        widget.localPath!,
+        widget.duration,
+        confirmModel,
+        (value) => update('Загрузка модели', value),
+        (value) => update('Распознавание', value),
+      );
+      if (!mounted || speech != task || widget.id != id) return;
+      if (rows.isEmpty) {
+        failure('Не удалось найти речь в записи.');
+        return;
+      }
+      await saveTranscript(rows);
+    } catch (_) {
+      if (speech == task && !task.cancelled) {
+        failure(
+          phase == 'Распознавание'
+              ? 'Не удалось распознать речь. Проверьте скачанную запись.'
+              : 'Не удалось подготовить модель. Проверьте соединение и место на диске.',
+        );
+      }
+    } finally {
+      if (mounted && speech == task) setState(() => speech = null);
+    }
+  }
+
   Future<void> subtitles() async {
     try {
       final file = await openFile(
@@ -276,31 +388,7 @@ class _RecordNotesState extends State<RecordNotes> {
       if (await file.length() > 1024 * 1024) throw const FormatException();
       final rows = parseSubtitles(await file.readAsString(), widget.duration);
       if (rows.isEmpty) throw const FormatException();
-      if (!mounted) return;
-      if (transcript.isNotEmpty) {
-        final confirmed = await panel<bool>(
-          context,
-          'Заменить транскрипцию?',
-          Builder(
-            builder: (ctx) => FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Заменить'),
-            ),
-          ),
-          bottom: true,
-        );
-        if (confirmed != true || !mounted) return;
-      }
-      if (!await widget.prefs.setStringList(
-        transcriptKey,
-        rows.map(jsonEncode).toList(),
-      )) {
-        throw const FormatException();
-      }
-      if (mounted) {
-        setState(() => transcript = rows);
-        widget.onTranscriptChanged?.call();
-      }
+      await saveTranscript(rows);
     } catch (_) {
       failure(
         'Выберите файл SRT или WebVTT в UTF-8 до 1 МБ с тайм-кодами этой записи.',
@@ -457,7 +545,7 @@ class _RecordNotesState extends State<RecordNotes> {
                   ),
                   if (tab == 3)
                     TextButton(
-                      onPressed: subtitles,
+                      onPressed: speech == null ? subtitles : null,
                       child: const Text('Импорт SRT/VTT'),
                     )
                   else
@@ -468,7 +556,45 @@ class _RecordNotesState extends State<RecordNotes> {
                     ),
                 ],
               ),
-              if (tab == 3 && visible.isEmpty)
+              if (tab == 3 &&
+                  widget.readerNotes == null &&
+                  widget.newSpeech != null) ...[
+                if (speech != null) ...[
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          fraction == null
+                              ? phase!
+                              : '$phase · ${(fraction! * 100).floor()} %',
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: () {
+                          speech?.cancel();
+                          setState(() => speech = null);
+                        },
+                        child: const Text('Отменить'),
+                      ),
+                    ],
+                  ),
+                  LinearProgressIndicator(
+                    value: fraction == 0 ? null : fraction,
+                  ),
+                ] else if (widget.localPath != null)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: OutlinedButton.icon(
+                      icon: const Icon(LucideIcons.audioLines, size: 16),
+                      onPressed: recognize,
+                      label: const Text('Распознать на Mac'),
+                    ),
+                  )
+                else if (visible.isEmpty)
+                  const Text(
+                    'Чтобы распознать речь на Mac, скачайте запись в чате и откройте её снова.',
+                  ),
+              ] else if (tab == 3 && visible.isEmpty)
                 const Text(
                   'Загрузите файл субтитров, чтобы переходить к нужным репликам.',
                 ),

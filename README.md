@@ -66,6 +66,25 @@ The player resumes at the saved position and waits for Play. The client
 can request a fresh URL for the same video on a
 stream error. Video compatibility depends on device codecs. Keep the original.
 
+## Local speech recognition on macOS (client 0.1.20)
+
+In the packaged app on macOS 13.3 or later, download a recording as the
+owner and reopen it. Choose “Транскрипция” → “Распознать на Mac”. The
+initial confirmation downloads the multilingual Whisper base model from
+Hugging Face (141 MiB). The client checks its SHA-256 before use. The
+model stays in Application Support. No media or transcript is uploaded.
+
+The bundled CPU worker reads the first audio track in 30-second blocks.
+Russian speech and timestamps are approximate. Review the text and use
+SRT/VTT import for corrections. Existing text is replaced only after
+confirmation. Cancelling or closing the player discards unfinished work.
+
+The DMG packaging step uses the checksum-pinned whisper.cpp b5907
+XCFramework, builds the helper for arm64 and x86_64, and signs the staged
+bundle ad hoc with the existing App Sandbox entitlements. Licenses are in
+Contents/Resources. A plain Flutter build without the packaging step keeps
+manual import available. The worker produces at most 1 MiB of cue data.
+
 ## Transcript search in a chat (client 0.1.19)
 
 As the owner, open a recording, choose “Транскрипция” and import an SRT or

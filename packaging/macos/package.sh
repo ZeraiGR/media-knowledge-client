@@ -13,6 +13,7 @@ cleanup() {
 trap cleanup EXIT
 mkdir -p "$work/staging/.background" "$work/mounted" "$(dirname "$output")"
 ditto "$app" "$work/staging/media_knowledge.app"
+bash "$base/speech/install.sh" "$work/staging/media_knowledge.app" "$work"
 ln -s /Applications "$work/staging/Applications"
 swift "$base/background.swift" "$work/staging/.background/install.png"
 hdiutil create -volname 'Media Knowledge' -srcfolder "$work/staging" -fs HFS+ -format UDRW "$work/writable.dmg" >/dev/null
