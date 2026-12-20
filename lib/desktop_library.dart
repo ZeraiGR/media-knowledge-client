@@ -424,7 +424,7 @@ class _DesktopLibrary extends StatelessWidget {
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
-                    library.prefs.getString('profile') ?? 'Вы владелец',
+                    library.ownerName.isEmpty ? 'Владелец' : library.ownerName,
                     style: const TextStyle(fontSize: 12),
                     overflow: TextOverflow.ellipsis,
                   ),

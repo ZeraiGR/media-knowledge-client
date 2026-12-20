@@ -113,7 +113,9 @@ class _VideoUpload extends http.BaseRequest {
 }
 
 class LibraryApi {
-  const LibraryApi(this.origin, this.client);
+  LibraryApi(this.origin, this.client);
+
+  String? accountId;
 
   final Uri origin;
   final http.Client client;
@@ -126,6 +128,9 @@ class LibraryApi {
     final req = http.Request(verb, origin.resolve('/api/v1/$path'))
       ..followRedirects = false
       ..headers['X-Media-Knowledge'] = '1';
+    if (accountId case final String id) {
+      req.headers['X-Media-Knowledge-Account'] = id;
+    }
     if (data != null) {
       req.bodyBytes = utf8.encode(jsonEncode(data));
       if (path.startsWith('posts')) {

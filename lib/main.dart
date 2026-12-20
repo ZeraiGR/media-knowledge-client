@@ -7,6 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'updates.dart';
 import 'library.dart';
+import 'owner_profile.dart';
 import 's3_player.dart';
 import 'record_links.dart';
 
@@ -167,7 +168,12 @@ class _MediaKnowledgeAppState extends State<MediaKnowledgeApp>
       ConnectionForm(_client, _origin),
     );
     if (next == null || !mounted) return;
-    if (!await _prefs!.setString('serverUrl', next.origin)) {
+    final previous = _origin?.origin;
+    final keptOrigin =
+        previous == null ||
+        _prefs!.containsKey(OwnerProfile.legacyOrigin) ||
+        await _prefs!.setString(OwnerProfile.legacyOrigin, previous);
+    if (!keptOrigin || !await _prefs!.setString('serverUrl', next.origin)) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Не удалось сохранить адрес.')),

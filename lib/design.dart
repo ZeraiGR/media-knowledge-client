@@ -79,6 +79,7 @@ Future<T?> panel<T>(
   String title,
   Widget child, {
   bool bottom = false,
+  bool enableDrag = true,
 }) {
   final colors = Theme.of(context).colorScheme;
   final mobile = bottom || MediaQuery.sizeOf(context).width < 720;
@@ -144,6 +145,7 @@ Future<T?> panel<T>(
   }
   return showModalBottomSheet<T>(
     context: context,
+    enableDrag: enableDrag,
     barrierColor: bottom ? Colors.black.withValues(alpha: .28) : null,
     isScrollControlled: true,
     useSafeArea: true,

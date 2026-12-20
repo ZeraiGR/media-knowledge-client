@@ -332,7 +332,17 @@ class Avatar extends StatelessWidget {
 }
 
 class ProfileForm extends StatefulWidget {
-  const ProfileForm(this.name, this.photo, {super.key});
+  const ProfileForm(
+    this.name,
+    this.photo, {
+    required this.onSave,
+    this.login,
+    this.pending = false,
+    super.key,
+  });
+  final Future<void> Function(String, Uint8List?) onSave;
+  final String? login;
+  final bool pending;
   final String name;
   final Uint8List? photo;
   @override
@@ -357,8 +367,42 @@ class _ProfileFormState extends State<ProfileForm> {
     }
   }
 
+  bool get dirty => name.trim() != widget.name || photo != widget.photo;
+  bool confirming = false;
+  bool saving = false;
+
+  Future<void> save() async {
+    if (saving) return;
+    setState(() {
+      saving = true;
+      error = null;
+    });
+    try {
+      await widget.onSave(name.trim(), photo);
+      if (mounted) Navigator.pop(context);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        saving = false;
+        error = 'Не удалось сохранить профиль. Попробуйте ещё раз.';
+      });
+    }
+  }
+
   @override
-  Widget build(BuildContext context) => Column(
+  Widget build(BuildContext context) => PopScope(
+    canPop: !dirty,
+    onPopInvokedWithResult: (popped, _) async {
+      if (popped || confirming || saving) return;
+      confirming = true;
+      final discard = await confirmDiscard(context);
+      confirming = false;
+      if (context.mounted && discard) Navigator.pop(context);
+    },
+    child: AbsorbPointer(absorbing: saving, child: fields(context)),
+  );
+
+  Widget fields(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       Row(
@@ -377,7 +421,9 @@ class _ProfileFormState extends State<ProfileForm> {
                       ? const Color(0xff48484f)
                       : const Color(0xfffff4df),
                   foregroundImage: photo == null ? null : MemoryImage(photo!),
-                  child: const Icon(LucideIcons.camera, size: 22),
+                  child: photo == null
+                      ? const Icon(LucideIcons.camera, size: 22)
+                      : null,
                 ),
               ),
               if (photo != null)
@@ -436,9 +482,13 @@ class _ProfileFormState extends State<ProfileForm> {
                 const FieldLabel('Имя'),
                 TextFormField(
                   initialValue: name,
+                  readOnly: saving,
                   onChanged: (value) => setState(() => name = value),
                   maxLength: 80,
-                  decoration: const InputDecoration(counterText: ''),
+                  decoration: const InputDecoration(
+                    counterText: '',
+                    hintText: 'Ваше имя',
+                  ),
                 ),
               ],
             ),
@@ -446,8 +496,20 @@ class _ProfileFormState extends State<ProfileForm> {
         ],
       ),
       const SizedBox(height: 16),
+      if (widget.login case final login?) ...[
+        Text(
+          'Владелец · $login',
+          style: const TextStyle(fontWeight: FontWeight.w500, fontSize: 14),
+        ),
+        const SizedBox(height: 6),
+      ],
       Text(
-        error ?? 'Имя и фото синхронизируются между вашими устройствами.',
+        error ??
+            (name.trim() == 'Вы'
+                ? 'Введите своё имя. Подпись «Вы» появится в ленте автоматически.'
+                : widget.pending && photo == widget.photo
+                ? 'Изменение фото сохранено на устройстве. Синхронизация ещё не завершена.'
+                : 'Имя и фото синхронизируются между вашими устройствами.'),
         style: TextStyle(
           fontSize: 13,
           color: error == null
@@ -457,10 +519,14 @@ class _ProfileFormState extends State<ProfileForm> {
       ),
       const SizedBox(height: 20),
       FilledButton(
-        onPressed: name.trim().isEmpty
+        onPressed:
+            saving ||
+                !dirty ||
+                name.trim() == 'Вы' ||
+                (widget.name.isNotEmpty && name.trim().isEmpty)
             ? null
-            : () => Navigator.pop(context, (name.trim(), photo)),
-        child: const Text('Сохранить'),
+            : save,
+        child: Text(saving ? 'Сохранение…' : 'Сохранить'),
       ),
     ],
   );

@@ -65,6 +65,23 @@ The app does not fetch remote images embedded in posts.
 The player resumes at the saved position and waits for Play. The client
 can request a fresh URL for the same video on a
 stream error. Video compatibility depends on device codecs. Keep the original.
+## Owner account (client 0.1.17, API 0.1.10)
+
+Open “Настройки” → “Профиль”. The sheet shows the signed-in owner's
+Tailscale login. A saved name takes precedence over the network display name.
+If neither exists the field is empty. “Вы” labels your own posts and recordings
+and is never uploaded as your name. Choose an avatar and tap “Сохранить”.
+You can save a photo without entering a name. The editor stays open if the
+local write fails. A pending photo retries on the next workspace refresh.
+
+The first authenticated workspace response binds the previous profile, photo
+version and pending changes to the original server and account ID. The binding
+survives offline restarts. On another server the previous profile is not sent.
+Reopen the library with Tailscale to sync changes. API 0.1.9 supports legacy
+profile sync without an account ID or network display name. Deploy 0.1.10
+first for account support. Only the owner can connect. There is no guest or
+account switching flow in this version.
+
 ## Offline copies (client 0.1.16)
 
 Choose “Скачать на устройство” from a recording or post menu. “Настройки” →

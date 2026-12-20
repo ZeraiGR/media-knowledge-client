@@ -9,13 +9,18 @@ import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'library_api.dart';
+import 'owner_profile.dart';
 import 'video_previews.dart';
 
 const _lists = ['folders', 'chatPins', 'chatOrder', 'record.tabs.v1'];
 final _id = RegExp(r'^[a-f0-9]{32}$');
 
 class WorkspaceSync {
-  WorkspaceSync(this.api, this.prefs, {this.onChanged});
+  WorkspaceSync(this.api, this.prefs, {this.onChanged})
+    : profile = OwnerProfile(prefs, api.origin.origin) {
+    api.accountId = profile.account?.id;
+  }
+  final OwnerProfile profile;
   final LibraryApi api;
   final SharedPreferences prefs;
   final VoidCallback? onChanged;
@@ -35,7 +40,9 @@ class WorkspaceSync {
   String? coverVersion(String id) => _images['cover-$id'];
 
   Map<String, Object> _local() => {
-    if (prefs.getString('profile') case final String name) 'profile': name,
+    if (profileName(prefs.getString(profile.key('profile')))
+        case final String name)
+      'profile': name,
     for (final key in _lists)
       if (prefs.getStringList(key) case final List<String> list)
         key: key.startsWith('chat')
@@ -91,11 +98,20 @@ class WorkspaceSync {
     try {
       final response = await api.workspace(since: _revision);
       if (_closed) return;
+      if (response.containsKey('account')) {
+        await profile.bind(response['account'] as Map);
+        if (_closed) return;
+        api.accountId = profile.account!.id;
+      }
       final saved = prefs.getString(_baseKey);
       final base = saved == null
           ? <String, dynamic>{}
           : jsonDecode(saved) as Map<String, dynamic>;
       final remote = Map<String, dynamic>.from(response['settings'] ?? base);
+      if (profileName(remote['profile'] as String?) == null) {
+        remote.remove('profile');
+        base.remove('profile');
+      }
       var revision = response['revision'] as int;
       final images = Map<String, String>.from(response['images'] ?? _images);
       final snapshot = _local();
@@ -117,7 +133,7 @@ class WorkspaceSync {
           continue;
         }
         final ok = key == 'profile'
-            ? await prefs.setString(key, value as String)
+            ? await prefs.setString(profile.key(key), value as String)
             : await prefs.setStringList(key, List<String>.from(value));
         if (!ok) throw const FileSystemException();
         if (key == 'record.tabs.v1') RecordTabs.changes(prefs).value++;
@@ -142,9 +158,14 @@ class WorkspaceSync {
     }
   }
 
+  String _photoKey(String type, String slot) {
+    final key = 'workspace.$type.$slot';
+    return slot == 'profile' ? profile.key(key) : key;
+  }
+
   Future<void> markPhoto(String slot) async {
     if (!await prefs.setString(
-      'workspace.pending.$slot',
+      _photoKey('pending', slot),
       DateTime.now().microsecondsSinceEpoch.toString(),
     )) {
       throw const FileSystemException();
@@ -166,8 +187,9 @@ class WorkspaceSync {
 
   Future<void> _photo(String slot) async {
     final profile = slot == 'profile';
-    final versionKey = 'workspace.version.$slot';
-    final pendingKey = 'workspace.pending.$slot';
+    final versionKey = _photoKey('version', slot);
+    final pendingKey = _photoKey('pending', slot);
+    final photoKey = this.profile.key('profile.photo');
     final pending = prefs.getString(pendingKey);
     final local = prefs.getString(versionKey);
     final remote = _images[slot];
@@ -178,7 +200,7 @@ class WorkspaceSync {
         local != null &&
         local == remote &&
         profile &&
-        (local == 'removed' || prefs.containsKey('profile.photo'))) {
+        (local == 'removed' || prefs.containsKey(photoKey))) {
       return;
     }
     final file = profile
@@ -186,7 +208,11 @@ class WorkspaceSync {
         : File(
             '${(await getApplicationSupportDirectory()).path}/avatar-${slot.substring(5)}.png',
           );
-    bool stale() => _closed || pending != prefs.getString(pendingKey);
+    final initialPhoto = profile ? prefs.getString(photoKey) : null;
+    bool stale() =>
+        _closed ||
+        pending != prefs.getString(pendingKey) ||
+        (profile && initialPhoto != prefs.getString(photoKey));
     if (stale()) return;
     if (pending == null &&
         local != null &&
@@ -198,8 +224,7 @@ class WorkspaceSync {
     if (pending != null || remote == null) {
       Uint8List? bytes;
       if (profile) {
-        final data = prefs.getString('profile.photo');
-        if (data != null) bytes = base64Decode(data);
+        if (initialPhoto != null) bytes = base64Decode(initialPhoto);
       } else if (await file!.exists() && await file.length() <= 1 << 20) {
         bytes = await file.readAsBytes();
       }
@@ -221,8 +246,8 @@ class WorkspaceSync {
       if (stale()) return;
       if (profile) {
         final ok = bytes == null
-            ? await prefs.remove('profile.photo')
-            : await prefs.setString('profile.photo', base64Encode(bytes));
+            ? await prefs.remove(photoKey)
+            : await prefs.setString(photoKey, base64Encode(bytes));
         if (!ok) return;
       } else {
         final temp = File('${file!.path}.sync');
@@ -231,7 +256,7 @@ class WorkspaceSync {
         await temp.rename(file.path);
         await FileImage(file).evict();
       }
-      if (stale()) return;
+      if (_closed || pending != prefs.getString(pendingKey)) return;
       await prefs.setString(versionKey, remote);
       if (!_closed) onChanged?.call();
     }

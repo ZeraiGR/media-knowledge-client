@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -96,16 +95,27 @@ void main() {
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIW2P4//8/AwAI/AL+KDvKAAAAAElFTkSuQmCC',
     );
     Object? result;
+    var failedOnce = false;
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
           body: Builder(
             builder: (context) => TextButton(
               onPressed: () async {
-                result = await panel<(String, Uint8List?)>(
+                await panel<void>(
                   context,
                   'Профиль',
-                  ProfileForm('Вы', photo),
+                  ProfileForm(
+                    '',
+                    photo,
+                    onSave: (name, bytes) async {
+                      if (!failedOnce) {
+                        failedOnce = true;
+                        throw StateError('write failed');
+                      }
+                      result = (name, bytes);
+                    },
+                  ),
                   bottom: true,
                 );
               },
@@ -123,6 +133,10 @@ void main() {
     await tap(find.text('Открыть'));
     final editPhoto = find.byTooltip('Изменить фото профиля');
     expect(tester.getSize(editPhoto), const Size.square(44));
+    expect(
+      tester.widget<CircleAvatar>(find.byType(CircleAvatar)).child,
+      isNull,
+    );
     final badge = find
         .descendant(of: editPhoto, matching: find.byType(Container))
         .last;
@@ -137,6 +151,10 @@ void main() {
     expect(result, isNull);
     await tester.enterText(find.byType(TextField), 'Автор');
     await tester.pump();
+    await tap(find.text('Сохранить'));
+    expect(find.textContaining('Не удалось сохранить профиль'), findsOneWidget);
+    expect(find.text('Автор'), findsOneWidget);
+    expect(result, isNull);
     await tap(find.text('Сохранить'));
     expect(result, ('Автор', null));
     await tester.pumpWidget(const SizedBox());

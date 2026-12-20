@@ -52,7 +52,7 @@ class _VideoLibraryState extends State<VideoLibrary>
     with WidgetsBindingObserver {
   late final api = LibraryApi(widget.origin, widget.client);
   late final downloads = OfflineLibrary(api);
-  late final workspace = WorkspaceSync(api, prefs, onChanged: applyWorkspace);
+  late final WorkspaceSync workspace;
   bool _firstWorkspace = true;
 
   void syncWorkspace() {
@@ -141,6 +141,7 @@ class _VideoLibraryState extends State<VideoLibrary>
   @override
   void initState() {
     super.initState();
+    workspace = WorkspaceSync(api, prefs, onChanged: applyWorkspace);
     unawaited(
       downloads.ready.then((_) {
         if (mounted && downloads.copies.isNotEmpty) setState(() {});
@@ -176,7 +177,7 @@ class _VideoLibraryState extends State<VideoLibrary>
 
   late Uint8List? profilePhoto = readPhoto();
   Uint8List? readPhoto() {
-    final data = prefs.getString('profile.photo');
+    final data = workspace.profile.photo;
     if (data == null) return null;
     try {
       return base64Decode(data);
@@ -191,50 +192,50 @@ class _VideoLibraryState extends State<VideoLibrary>
       context,
     ).colorScheme.onSurface.withValues(alpha: .07),
     foregroundImage: profilePhoto == null ? null : MemoryImage(profilePhoto!),
-    child: Text(
-      'Я',
-      style: TextStyle(
-        color: Theme.of(context).colorScheme.onSurface,
-        fontSize: 11,
-      ),
-    ),
+    child: profilePhoto == null
+        ? Text(
+            'Я',
+            style: TextStyle(
+              color: Theme.of(context).colorScheme.onSurface,
+              fontSize: 11,
+            ),
+          )
+        : null,
   );
 
+  String get ownerName => workspace.profile.name;
+
   Future<void> profile() async {
+    final originalName = ownerName;
     final original = profilePhoto;
-    final result = await panel<(String, Uint8List?)>(
+    final owner = workspace.profile;
+    await panel<void>(
       context,
       'Профиль',
-      ProfileForm(prefs.getString('profile') ?? 'Вы', profilePhoto),
+      ProfileForm(
+        originalName,
+        original,
+        login: owner.account?.login,
+        pending: owner.photoPending,
+        onSave: (name, image) => owner.save(() async {
+          if (name != originalName &&
+              !await prefs.setString(owner.key('profile'), name)) {
+            throw const FileSystemException();
+          }
+          if (!listEquals(image, original)) {
+            final key = owner.key('profile.photo');
+            final ok = image == null
+                ? await prefs.remove(key)
+                : await prefs.setString(key, base64Encode(image));
+            if (!ok) throw const FileSystemException();
+            await workspace.markPhoto('profile');
+          }
+          if (mounted) setState(() => profilePhoto = readPhoto());
+          syncWorkspace();
+        }),
+      ),
+      enableDrag: false,
     );
-    if (!mounted || result == null) return;
-    try {
-      final image = result.$2;
-      if (!await prefs.setString('profile', result.$1)) {
-        throw const FileSystemException();
-      }
-      if (listEquals(image, original)) {
-        if (mounted) setState(() {});
-        syncWorkspace();
-        return;
-      }
-      if (image == null) {
-        if (!await prefs.remove('profile.photo')) {
-          throw const FileSystemException();
-        }
-      } else if (!await prefs.setString('profile.photo', base64Encode(image))) {
-        throw const FileSystemException();
-      }
-      await workspace.markPhoto('profile');
-      if (mounted) setState(() => profilePhoto = image);
-      syncWorkspace();
-    } catch (_) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Не удалось сохранить профиль.')),
-        );
-      }
-    }
   }
 
   Future<String?> editEntry(VideoEntry original) async {
@@ -1194,9 +1195,14 @@ class _VideoLibraryState extends State<VideoLibrary>
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    '${prefs.getString("profile") ?? "Вы"} · Владелец',
+                    ownerName.isEmpty ? 'Владелец' : '$ownerName · Владелец',
                     style: const TextStyle(fontWeight: FontWeight.w600),
                   ),
+                  if (workspace.profile.account case final account?)
+                    Text(
+                      account.login,
+                      style: Theme.of(ctx).textTheme.bodySmall,
+                    ),
                   const SizedBox(height: 6),
                   const Text(
                     'Медиатека доступна только владельцу через Tailscale.',
@@ -1578,7 +1584,7 @@ class _VideoLibraryState extends State<VideoLibrary>
                   ],
                   Expanded(
                     child: Text(
-                      prefs.getString('profile') ?? 'Вы',
+                      'Вы',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
