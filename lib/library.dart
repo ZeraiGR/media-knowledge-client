@@ -10,6 +10,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'chat_forms.dart';
 import 'design.dart';
+import 'collection_panels.dart';
 import 'invitations.dart';
 import 'library_api.dart';
 import 'learning_plan.dart';

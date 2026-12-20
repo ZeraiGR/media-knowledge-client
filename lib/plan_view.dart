@@ -1,6 +1,6 @@
 part of 'library.dart';
 
-enum _PlanPage { current, next, history, catalog, edit }
+enum _PlanPage { current, next, history, catalog, edit, collections }
 
 class _PlanAction extends StatelessWidget {
   const _PlanAction(this.plan, this.id);
@@ -146,6 +146,7 @@ class _PlanView extends StatelessWidget {
                       ),
                     ),
                     if (!managing &&
+                        page != _PlanPage.collections &&
                         (queue.isNotEmpty || next || completed.isNotEmpty))
                       TextButton(
                         onPressed: () => library.showPlan(_PlanPage.catalog),
@@ -180,7 +181,8 @@ class _PlanView extends StatelessWidget {
                         tab('Очередь', _PlanPage.edit, queue.length),
                       ] else ...[
                         tab('Обучение', _PlanPage.current),
-                        tab('Пройденные', _PlanPage.history, completed.length),
+                        tab('Пройденные', _PlanPage.history),
+                        tab('Подборки', _PlanPage.collections),
                       ],
                     ],
                   ),
@@ -194,6 +196,7 @@ class _PlanView extends StatelessWidget {
                 child: KeyedSubtree(
                   key: ValueKey(page),
                   child: switch (page) {
+                    _PlanPage.collections => collectionList(context),
                     _PlanPage.current => current(),
                     _PlanPage.history => items(completed, history: true),
                     _PlanPage.next => items(queue.skip(1).toList()),
@@ -206,6 +209,108 @@ class _PlanView extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+
+  Widget collectionList(BuildContext context) {
+    const hint = Text(
+      'Откройте «⋯» рядом с фрагментом записи и выберите «В подборку».',
+    );
+    return ListView(
+      children: [
+        if (model.collections.isEmpty) hint,
+        for (final c in model.collections.values) ...[
+          Row(
+            children: [
+              const Icon(LucideIcons.listMusic, size: 19),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  c.name,
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              Text('${c.ids.length}'),
+            ],
+          ),
+          const SizedBox(height: 10),
+          if (c.ids.isEmpty)
+            hint
+          else
+            ReorderableListView.builder(
+              key: ValueKey(c.id),
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              buildDefaultDragHandles: false,
+              itemCount: c.ids.length,
+              onReorderItem: (a, b) => model.moveClip(c.id, c.ids[a], b),
+              itemBuilder: (ctx, i) {
+                final key = c.ids[i],
+                    available =
+                        entries.containsKey(key) &&
+                        model.clips.containsKey(key);
+                final name = available ? title(key) : 'Фрагмент недоступен';
+                return Row(
+                  key: ValueKey(key),
+                  children: [
+                    if (c.ids.length > 1)
+                      ReorderableDragStartListener(
+                        index: i,
+                        child: const SizedBox.square(
+                          dimension: 44,
+                          child: Icon(LucideIcons.gripVertical, size: 18),
+                        ),
+                      ),
+                    Expanded(
+                      child: ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        enabled: available,
+                        leading: available
+                            ? const Icon(LucideIcons.play, size: 16)
+                            : null,
+                        minLeadingWidth: 16,
+                        horizontalTitleGap: 8,
+                        title: Text(
+                          name,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w600,
+                            fontSize: 14,
+                          ),
+                        ),
+                        subtitle: Text(
+                          available
+                              ? detail(key)
+                              : 'Исходник удалён или недоступен',
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                        onTap: available ? () => open(key) : null,
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Убрать из подборки: $name',
+                      icon: const Icon(LucideIcons.x, size: 17),
+                      onPressed: () async {
+                        if (await confirmCollectionAction(
+                              context,
+                              'Убрать из подборки?',
+                              '«$name» исчезнет из подборки «${c.name}». Исходная запись и план сохранятся.',
+                              'Убрать',
+                            ) &&
+                            context.mounted) {
+                          model.removeClip(c.id, key);
+                        }
+                      },
+                    ),
+                  ],
+                );
+              },
+            ),
+          const SizedBox(height: 20),
+        ],
+      ],
     );
   }
 

@@ -390,3 +390,13 @@ excluded from chat lists, search and folder counts. Recording files stay in S3.
 
 Clients check chat and material metadata every eight seconds while active
 and once upon resume. A failed background check keeps the last good list.
+
+## Collections (client 0.1.25, API 0.1.13)
+
+Use the clip menu to add an excerpt to a named collection. Open «Мой план»
+and select «Подборки». Drag the handles to change playback order. Tap a row
+to open its original interval. Removing a reference keeps the source and
+the learning queue intact. Unavailable clips remain visible but disabled.
+The owner plan syncs collection IDs and ordered references alongside progress.
+Concurrent removals win, independent additions are merged, and the server's
+order wins when both devices rearrange the same clips.

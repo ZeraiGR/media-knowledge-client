@@ -10,14 +10,81 @@ import 'library_api.dart';
 typedef PlanRows = Map<String, Map<String, dynamic>>;
 PlanRows _rows(Map? rows) => (rows ?? {}).cast<String, Map<String, dynamic>>();
 
+class ClipCollection {
+  const ClipCollection(this.id, this.name, this.ids);
+  final String id;
+  final String name;
+  final List<String> ids;
+  Map<String, Object> toJson() => {'id': id, 'name': name, 'clips': ids};
+
+  static Map<String, ClipCollection> read(List? rows) => {
+    for (final row in rows ?? [])
+      row['id'] as String: ClipCollection(
+        row['id'],
+        row['name'],
+        List<String>.from(row['clips']),
+      ),
+  };
+
+  static Map<String, ClipCollection> merge(
+    Map<String, ClipCollection> base,
+    Map<String, ClipCollection> local,
+    Map<String, ClipCollection> remote,
+  ) {
+    final result = <String, ClipCollection>{};
+    for (final id in {...remote.keys, ...local.keys}) {
+      final old = base[id], here = local[id], there = remote[id];
+      if (old == null) {
+        result[id] = there ?? here!;
+        continue;
+      }
+      if (here == null || there == null) continue;
+      final kept = old.ids
+          .toSet()
+          .intersection(here.ids.toSet())
+          .intersection(there.ids.toSet());
+      final moved = !listEquals(
+        old.ids.where(kept.contains).toList(),
+        there.ids.where(kept.contains).toList(),
+      );
+      final combined = moved
+          ? {...there.ids, ...here.ids}
+          : {...here.ids, ...there.ids};
+      final original = old.ids.toSet();
+      result[id] = ClipCollection(
+        id,
+        there.name == old.name ? here.name : there.name,
+        combined
+            .where((key) => !original.contains(key) || kept.contains(key))
+            .toList(),
+      );
+    }
+    return result;
+  }
+}
+
 class _Progress {
-  const _Progress(this.queue, this.history);
-  factory _Progress.read(Map json) =>
-      _Progress(List<String>.from(json['queue'] ?? []), _rows(json['history']));
+  const _Progress(this.queue, this.history, [this.collections = const {}]);
+  final Map<String, ClipCollection> collections;
+  factory _Progress.read(Map json) => _Progress(
+    List<String>.from(json['queue'] ?? []),
+    _rows(json['history']),
+    ClipCollection.read(json['collections']),
+  );
   final List<String> queue;
   final PlanRows history;
-  Map<String, Object> toJson() => {'queue': queue, 'history': history};
+  Map<String, Object> toJson() => {
+    'queue': queue,
+    'history': history,
+    'collections': collections.values.map((c) => c.toJson()).toList(),
+  };
   bool same(_Progress other) =>
+      collections.length == other.collections.length &&
+      collections.values.every(
+        (c) =>
+            other.collections[c.id]?.name == c.name &&
+            listEquals(c.ids, other.collections[c.id]?.ids),
+      ) &&
       listEquals(queue, other.queue) &&
       history.length == other.history.length &&
       history.entries.every((e) => mapEquals(e.value, other.history[e.key]));
@@ -66,6 +133,7 @@ class _Progress {
         return true;
       }).toList(),
       combined,
+      ClipCollection.merge(base.collections, collections, remote.collections),
     );
   }
 }
@@ -102,6 +170,65 @@ class LearningPlan extends ChangeNotifier {
   _Progress _base = const _Progress([], {}), _local = const _Progress([], {});
   PlanRows clips = {};
   List<String> get queue => _local.queue;
+  Map<String, ClipCollection> get collections => _local.collections;
+  Iterable<String> get _references sync* {
+    yield* queue;
+    yield* history.keys;
+    for (final group in collections.values) {
+      yield* group.ids;
+    }
+  }
+
+  String? checkName(String name, {String? except}) {
+    if (name.trim().isEmpty) return 'Введите название подборки';
+    if (name.trim().runes.length > 120) return 'Используйте до 120 символов';
+    if (collections.values.any(
+      (c) =>
+          c.id != except && c.name.toLowerCase() == name.trim().toLowerCase(),
+    )) {
+      return 'Подборка с таким названием уже есть';
+    }
+    return null;
+  }
+
+  String createCollection(String name, String key, Map<String, dynamic> clip) {
+    if (checkName(name) != null) throw ArgumentError('Invalid collection name');
+    final rng = Random.secure();
+    final id = List.generate(
+      16,
+      (_) => rng.nextInt(256).toRadixString(16).padLeft(2, '0'),
+    ).join();
+    clips[key] = clip;
+    _store(ClipCollection(id, name.trim(), [key]));
+    return id;
+  }
+
+  bool addClip(String id, String key, Map<String, dynamic> clip) {
+    final c = collections[id];
+    if (c == null || c.ids.contains(key)) return false;
+    clips[key] = clip;
+    _store(ClipCollection(id, c.name, [...c.ids, key]));
+    return true;
+  }
+
+  void removeClip(String id, String key) {
+    final c = collections[id];
+    if (c == null || !c.ids.contains(key)) return;
+    _store(ClipCollection(id, c.name, [...c.ids]..remove(key)));
+  }
+
+  void moveClip(String id, String key, int to) {
+    final c = collections[id];
+    if (c == null || !c.ids.contains(key) || to < 0 || to >= c.ids.length) {
+      return;
+    }
+    final next = [...c.ids]..remove(key);
+    next.insert(to, key);
+    _store(ClipCollection(id, c.name, next));
+  }
+
+  void _store(ClipCollection c) =>
+      _change(_Progress(queue, history), groups: {...collections, c.id: c});
   PlanRows get history => _local.history;
   bool get pending => !_local.same(_base);
   bool failed = false, _closed = false;
@@ -149,8 +276,8 @@ class LearningPlan extends ChangeNotifier {
     );
   }
 
-  void _change(_Progress next) {
-    _local = next;
+  void _change(_Progress next, {Map<String, ClipCollection>? groups}) {
+    _local = _Progress(next.queue, next.history, groups ?? collections);
     _save();
     notifyListeners();
     unawaited(refresh());
@@ -189,7 +316,7 @@ class LearningPlan extends ChangeNotifier {
       for (var attempt = 0; attempt < 4 && !_closed; attempt++) {
         final sent = _local;
         final write = _revision != null && pending;
-        if (write && [...queue, ...history.keys].any(_waitingForNotes)) break;
+        if (write && _references.any(_waitingForNotes)) break;
         final response = write
             ? await api.plan(data: {'revision': _revision!, ...sent.toJson()})
             : await api.plan(since: _revision);
@@ -199,6 +326,12 @@ class LearningPlan extends ChangeNotifier {
         }
         final revision = response['revision'] as int;
         if (response.containsKey('queue')) {
+          if (!response.containsKey('collections') &&
+              (collections.isNotEmpty || _base.collections.isNotEmpty)) {
+            throw const FormatException(
+              'Update the server before syncing collections',
+            );
+          }
           final remote = _Progress.read(response);
           final ack = write && response['conflict'] != true;
           _local = _local.merge(
@@ -209,10 +342,7 @@ class LearningPlan extends ChangeNotifier {
           _base = remote;
           _revision = revision;
           final updated = _rows(response['clips']);
-          for (final key in [
-            ...queue,
-            ...history.keys,
-          ].where(_waitingForNotes)) {
+          for (final key in _references.where(_waitingForNotes)) {
             if (clips[key] != null) updated[key] = clips[key]!;
           }
           clips = updated;

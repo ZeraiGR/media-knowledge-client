@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'design.dart';
+import 'collection_panels.dart';
 import 'fragment_editor.dart';
 import 'record_timeline.dart';
 import 'record_tabs.dart';
@@ -841,6 +842,13 @@ class _RecordNotesState extends State<RecordNotes> {
                                       ? 'Выключить повтор'
                                       : 'Повторять по кругу',
                                   () => repeat(repeating ? null : e),
+                                ),
+                              if (widget.learning case final model?
+                                  when e['id'] != null)
+                                (
+                                  LucideIcons.bookmark,
+                                  'В подборку',
+                                  () => collectClip(context, model, key, e),
                                 ),
                               if (widget.learning case final model?
                                   when e['id'] != null)

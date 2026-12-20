@@ -70,6 +70,7 @@ class Server {
           }
           data['queue'] = value['queue'];
           data['history'] = value['history'];
+          data['collections'] = value['collections'];
           revision++;
         } else if (request.url.queryParameters['since'] == '$revision') {
           return ok({'revision': revision});
@@ -165,6 +166,84 @@ void main() {
         greaterThanOrEqualTo(first),
       );
       expect(restored.pending, isFalse);
+    },
+  );
+  test(
+    'Collections keep concurrent additions, offline order, and separate queue',
+    () async {
+      final a = await device();
+      final clip = a.clips['video:part']!;
+      final id = a.createCollection(' Урок ', 'video:part', clip);
+      await a.refresh();
+      final b = await device();
+      expect(b.collections[id]!.name, 'Урок');
+      expect(b.checkName(' урок '), isNotNull);
+      expect(b.addClip(id, 'video:part', clip), isFalse);
+      server.offline = true;
+      b.addClip(id, 'audio:beat', clip);
+      await b.refresh();
+      expect(b.pending, isTrue);
+      final restored = LearningPlan(b.api, b.prefs);
+      expect(restored.collections[id]!.ids, ['video:part', 'audio:beat']);
+      server.offline = false;
+      a.addClip(id, 'video:first', clip);
+      await a.refresh();
+      await restored.refresh();
+      await a.refresh();
+      expect(a.collections[id]!.ids.toSet(), {
+        'video:part',
+        'audio:beat',
+        'video:first',
+      });
+      a.moveClip(id, 'audio:beat', 0);
+      a.toggle('video');
+      await a.refresh();
+      await restored.refresh();
+      expect(restored.collections[id]!.ids.first, 'audio:beat');
+      restored.removeClip(id, 'video:part');
+      await restored.refresh();
+      await a.refresh();
+      expect(a.collections[id]!.ids, isNot(contains('video:part')));
+      expect(a.queue, ['video']);
+      expect(a.history, isEmpty);
+      expect(a.pending, isFalse);
+    },
+  );
+  testWidgets(
+    'Collection at 320 dp retains unavailable links and confirms removal',
+    (t) async {
+      t.view.physicalSize = const Size(320, 680);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.reset);
+      server.data['collections'] = [
+        {
+          'id': 'one',
+          'name': 'Разминка',
+          'clips': ['video:part', 'gone:missing'],
+        },
+      ];
+      SharedPreferences.setMockInitialValues({});
+      await t.pumpWidget(server.app(await SharedPreferences.getInstance()));
+      await t.pumpAndSettle();
+      Future<void> tap(String text) async {
+        await t.tap(find.text(text).first);
+        await t.pumpAndSettle();
+      }
+
+      await tap('Мой план');
+      await tap('Подборки');
+      expect(find.text('Первый поворот'), findsOneWidget);
+      expect(find.text('Фрагмент недоступен'), findsOneWidget);
+      await t.tap(find.byTooltip('Убрать из подборки: Первый поворот'));
+      await t.pumpAndSettle();
+      await tap('Отмена');
+      expect(find.text('Первый поворот'), findsOneWidget);
+      await t.tap(find.byTooltip('Убрать из подборки: Первый поворот'));
+      await t.pumpAndSettle();
+      await tap('Убрать');
+      expect(find.text('Первый поворот'), findsNothing);
+      expect(server.data['queue'], isEmpty);
+      await t.pumpWidget(const SizedBox.shrink());
     },
   );
   test('An edit while the first write is in flight is preserved', () async {
