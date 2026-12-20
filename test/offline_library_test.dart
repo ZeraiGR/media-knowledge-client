@@ -54,6 +54,30 @@ void main() {
     return model;
   }
 
+  test('Five clips reuse two originals after offline restart', () async {
+    const second = VideoEntry('aa0000000000000000000000000000cc', 'Вторая', 6);
+    const clips = [video, second, video, second, video];
+    final store = await device();
+    await store.download(video);
+    requests.clear();
+    expect(store.plan(clips).remaining, 6);
+    await store.downloadGroup('a', clips, free: () async => 4);
+    expect(store.shortages['a'], 2);
+    expect(requests, isEmpty);
+    url = url.replaceAll(id, second.id);
+    await store.downloadGroup('a', clips, free: () async => 6);
+    expect(requests.length, 2);
+    requests.clear();
+    final restored = await device();
+    expect(restored.plan(clips).missing, isEmpty);
+    for (final clip in clips) {
+      expect(await restored.local(clip.id)!.length(), 6);
+    }
+    expect(requests, isEmpty);
+    await restored.local(id)!.delete();
+    expect((await device()).plan(clips).remaining, 6);
+  });
+
   test('Restart resumes beyond 1 GiB without rewriting the prefix', () async {
     const offset = (1 << 30) + 37;
     const entry = VideoEntry(id, 'Большое занятие', offset + 3);

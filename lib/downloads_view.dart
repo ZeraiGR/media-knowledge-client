@@ -4,7 +4,7 @@ class _DownloadsView extends StatelessWidget {
   const _DownloadsView(this.library);
   final _VideoLibraryState library;
 
-  String size(int bytes) {
+  static String size(int bytes) {
     if (bytes < 1024) return '$bytes Б';
     if (bytes < 1 << 20) return '${(bytes / 1024).toStringAsFixed(1)} КиБ';
     if (bytes < 1 << 30) return '${(bytes / (1 << 20)).toStringAsFixed(1)} МиБ';

@@ -1,6 +1,9 @@
 #include "flutter_window.h"
 
 #include <optional>
+#include <flutter/method_channel.h>
+#include <flutter/standard_method_codec.h>
+#include <filesystem>
 
 #include "flutter/generated_plugin_registrant.h"
 
@@ -25,6 +28,23 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
   RegisterPlugins(flutter_controller_->engine());
+  flutter::MethodChannel<flutter::EncodableValue> downloads(
+      flutter_controller_->engine()->messenger(), "media_knowledge/downloads",
+      &flutter::StandardMethodCodec::GetInstance());
+  downloads.SetMethodCallHandler([](const auto& call, auto result) {
+    if (call.method_name() != "free" || !call.arguments()) {
+      result->NotImplemented();
+      return;
+    }
+    const auto* path = std::get_if<std::string>(call.arguments());
+    ULARGE_INTEGER available{};
+    if (path && GetDiskFreeSpaceExW(std::filesystem::u8path(*path).c_str(),
+                                    &available, nullptr, nullptr)) {
+      result->Success(flutter::EncodableValue(static_cast<int64_t>(available.QuadPart)));
+    } else {
+      result->Success();
+    }
+  });
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {

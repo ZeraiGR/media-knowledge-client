@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
@@ -90,6 +91,78 @@ class OfflineLibrary extends ChangeNotifier {
   File? local(String id) {
     final copy = copies[id];
     return copy != null && copy.complete ? copy.file : null;
+  }
+
+  static const channel = MethodChannel('media_knowledge/downloads');
+  String? activeGroup;
+  String? _current;
+  bool _paused = false;
+  final shortages = <String, int>{};
+
+  ({List<VideoEntry> missing, int total, int remaining}) plan(
+    Iterable<VideoEntry> clips,
+  ) {
+    final entries = {for (final entry in clips) entry.id: entry};
+    var total = 0, remaining = 0;
+    final missing = <VideoEntry>[];
+    for (final item in entries.values) {
+      total += item.bytes;
+      final copy = copies[item.id];
+      if (copy?.complete == true && copy!.entry.bytes == item.bytes) continue;
+      missing.add(item);
+      final received = copy?.received ?? 0;
+      remaining += item.bytes - (received < item.bytes ? received : 0);
+    }
+    return (missing: missing, total: total, remaining: remaining);
+  }
+
+  void pauseGroup() {
+    _paused = true;
+    copies[_current]?.pause();
+  }
+
+  Future<void> downloadGroup(
+    String group,
+    Iterable<VideoEntry> clips, {
+    Future<int?> Function()? free,
+  }) async {
+    await ready;
+    if (_closed || activeGroup != null || error != null) return;
+    final batch = plan(clips);
+    activeGroup = group;
+    shortages.remove(group);
+    _paused = false;
+    _changed();
+    try {
+      int? available;
+      try {
+        await _root.create(recursive: true);
+        available = free != null
+            ? await free()
+            : await channel.invokeMethod<int>('free', _root.path);
+      } on MissingPluginException {
+        // Platforms without a capacity API still report file write failures.
+      } on PlatformException {
+        available = null;
+      }
+      if (available != null && available < batch.remaining) {
+        shortages[group] = batch.remaining - available;
+        return;
+      }
+      for (final entry in batch.missing) {
+        if (_closed || _paused) break;
+        if (copies[entry.id]?.busy == true) break;
+        _current = entry.id;
+        await download(entry);
+        if (local(entry.id) == null) break;
+      }
+    } on FileSystemException {
+      error = 'Не удалось открыть хранилище устройства.';
+    } finally {
+      activeGroup = null;
+      _current = null;
+      _changed();
+    }
   }
 
   Future<void> download(VideoEntry item) async {

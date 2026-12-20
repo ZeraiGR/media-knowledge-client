@@ -429,3 +429,6 @@ Use «Повторять занятие по кругу» in the session player.
 playback restarts at the first available clip. The setting is local to this
 session. Disabling it keeps the pause and current position. Clip transitions
 can include a loading delay. Offline use requires local copies of each source.
+
+### Подборка без сети · 0.1.30
+В «Мой план» откройте «Подборки». Кнопка скачивания показывает оставшийся объём полных записей с учётом общих исходников и частичных копий. Скачивание можно приостановить. Android, macOS и Windows проверяют доступное место, если система сообщает его. После перезапуска приложение сверяет размеры файлов. При недоступном фрагменте подборка не получит отметку «Готово без сети».

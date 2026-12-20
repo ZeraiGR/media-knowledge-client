@@ -19,6 +19,12 @@ class MainFlutterWindow: NSWindow {
   }
 
   private func configureVideo(_ messenger: FlutterBinaryMessenger) {
+    FlutterMethodChannel(name: "media_knowledge/downloads", binaryMessenger: messenger)
+      .setMethodCallHandler { call, result in
+        guard call.method == "free" else { result(FlutterMethodNotImplemented); return }
+        let attributes = try? FileManager.default.attributesOfFileSystem(forPath: NSHomeDirectory())
+        result(attributes?[.systemFreeSize] as? NSNumber)
+      }
     let previews = FlutterMethodChannel(name: "media_knowledge/cover", binaryMessenger: messenger)
     let queue = DispatchQueue(label: "media_knowledge.previews", qos: .utility)
     previews.setMethodCallHandler { call, result in

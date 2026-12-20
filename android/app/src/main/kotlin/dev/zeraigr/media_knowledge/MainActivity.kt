@@ -57,6 +57,12 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
         if (intent.action == Intent.ACTION_VIEW) pendingLink = intent.dataString
+        MethodChannel(messenger, "media_knowledge/downloads").setMethodCallHandler { call, result ->
+            when (call.method) {
+                "free" -> result.success(applicationContext.filesDir.usableSpace)
+                else -> result.notImplemented()
+            }
+        }
         links = MethodChannel(messenger, "media_knowledge/links")
         links?.setMethodCallHandler { call, result ->
             when (call.method) {

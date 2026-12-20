@@ -235,7 +235,7 @@ class _PlanView extends StatelessWidget {
         MaterialPageRoute<void>(
           builder: (_) => CollectionPlayer(
             title: c.name,
-            items: items,
+            items: sessionItems(c),
             startIndex: at,
             onStep: (key) => model.saveStep(c.id, key),
           ),
@@ -264,6 +264,61 @@ class _PlanView extends StatelessWidget {
               ? null
               : () => start(resume < 0 ? 0 : resume),
         ),
+        if (available > 0)
+          ListenableBuilder(
+            listenable: library.downloads,
+            builder: (context, _) {
+              final store = library.downloads;
+              final batch = store.plan(items.map((clip) => entries[clip.key]!));
+              if (batch.missing.isEmpty) {
+                return Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 10),
+                  child: Text(
+                    available == c.ids.length
+                        ? 'Готово без сети'
+                        : 'Доступные записи скачаны',
+                    textAlign: TextAlign.center,
+                  ),
+                );
+              }
+              final active = store.activeGroup == c.id;
+              final size = _DownloadsView.size;
+              final done = batch.total - batch.remaining;
+              final failed = batch.missing.any(
+                (entry) => store.copies[entry.id]?.error != null,
+              );
+              return Column(
+                children: [
+                  if (active)
+                    LinearProgressIndicator(value: done / batch.total),
+                  TextButton.icon(
+                    icon: Icon(
+                      active ? LucideIcons.pause : LucideIcons.download,
+                      size: 16,
+                    ),
+                    label: Text(
+                      active
+                          ? 'Пауза · ${(100 * done / batch.total).floor()} %'
+                          : '${done > 0 ? "Докачать подборку" : "Скачать подборку"} · ${size(batch.remaining)}',
+                    ),
+                    onPressed: active
+                        ? store.pauseGroup
+                        : store.activeGroup != null
+                        ? null
+                        : () => store.downloadGroup(
+                            c.id,
+                            items.map((clip) => entries[clip.key]!),
+                          ),
+                  ),
+                  if (store.shortages[c.id] case final bytes?)
+                    Text('Освободите ещё ${size(bytes)} и повторите.'),
+                  if (failed && !active)
+                    const Text('Скачивание прервалось. Повторите попытку.'),
+                  if (store.error case final message?) Text(message),
+                ],
+              );
+            },
+          ),
         if (resume > 0)
           TextButton(
             onPressed: () => start(0),
