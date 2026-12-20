@@ -265,11 +265,40 @@ class CollectionPlayer extends StatefulWidget {
   State<CollectionPlayer> createState() => _CollectionPlayerState();
 }
 
+class _PracticeView {
+  double speed = 1;
+  bool mirror = false, full = false, visible = true;
+  Future<void> bars(bool value) async {
+    try {
+      if (Platform.isIOS) {
+        await SystemChrome.setEnabledSystemUIMode(
+          value ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge,
+        );
+      } else {
+        await const MethodChannel(
+          'media_knowledge/video',
+        ).invokeMethod<void>('fullscreen', value);
+      }
+    } on MissingPluginException {
+      // The video still fills the available window.
+    } on PlatformException {
+      return;
+    }
+  }
+}
+
 class _CollectionPlayerState extends State<CollectionPlayer> {
   late int index = widget.startIndex;
   int generation = 0;
   bool finished = false;
   bool repeat = false;
+  final view = _PracticeView();
+  @override
+  void dispose() {
+    if (view.full) unawaited(view.bars(false));
+    super.dispose();
+  }
+
   void select(int next) {
     setState(() {
       index = next;
@@ -289,7 +318,10 @@ class _CollectionPlayerState extends State<CollectionPlayer> {
     } else if (repeat) {
       select(0);
     } else {
-      setState(() => finished = true);
+      setState(() {
+        finished = true;
+        view.visible = true;
+      });
       widget.onStep?.call('');
     }
   }
@@ -305,6 +337,7 @@ class _CollectionPlayerState extends State<CollectionPlayer> {
       clip.format,
       clip.localFile,
       key: ValueKey(generation),
+      view: view,
       onFinished: () => advance(request),
       onStarted: () {
         if (mounted && request == generation) {
@@ -400,10 +433,12 @@ class _SharedPlayer extends StatefulWidget {
     this.onFinished,
     this.onStarted,
     this.navigation,
+    this.view,
   });
   final VoidCallback? onFinished;
   final VoidCallback? onStarted;
   final Widget? navigation;
+  final _PracticeView? view;
   final File? localFile;
   final String format;
   final RecordLink link;
@@ -458,6 +493,9 @@ class _SharedPlayerState extends State<_SharedPlayer> with RouteAware {
       }
       await p.seekTo(Duration(milliseconds: widget.link.start));
       if (!mounted) return;
+      final speed = widget.view?.speed ?? 1.0;
+      if (speed != 1) await p.setPlaybackSpeed(speed);
+      if (!mounted) return;
       p.addListener(checkEnd);
       setState(() => ready = true);
       if (ModalRoute.isCurrentOf(context) == true) {
@@ -501,124 +539,258 @@ class _SharedPlayerState extends State<_SharedPlayer> with RouteAware {
     super.dispose();
   }
 
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    backgroundColor: Colors.black,
-    appBar: AppBar(title: Text(widget.title, overflow: TextOverflow.ellipsis)),
-    bottomNavigationBar: widget.navigation,
-    body: SafeArea(
-      child: failed
-          ? Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Text(
-                    'Запись или диапазон недоступны.',
-                    style: TextStyle(color: Colors.white),
-                  ),
-                  TextButton(
-                    onPressed: () async {
-                      final old = player;
-                      old?.removeListener(checkEnd);
-                      setState(() {
-                        player = null;
-                        ready = false;
-                        failed = false;
-                        stopping = false;
-                      });
-                      await old?.dispose();
-                      if (mounted) await load();
-                    },
-                    child: const Text(
-                      'Повторить попытку',
-                      style: TextStyle(color: Colors.white),
-                    ),
-                  ),
-                ],
+  bool get full => widget.view?.full ?? false;
+  bool get visible => failed || (widget.view?.visible ?? true);
+  void fullscreen() {
+    final view = widget.view!;
+    setState(() {
+      view.full = !view.full;
+      view.visible = true;
+    });
+    unawaited(view.bars(view.full));
+  }
+
+  List<Widget> tools(_PracticeView view) => [
+    PopupMenuButton<double>(
+      tooltip: 'Скорость занятия',
+      initialValue: view.speed,
+      itemBuilder: (_) => [
+        for (final speed in [0.5, 0.75, 1.0, 1.25, 1.5, 2.0])
+          PopupMenuItem(
+            value: speed,
+            child: Text('${speed.toString().replaceAll(".", ",")}×'),
+          ),
+      ],
+      onSelected: (speed) async {
+        final p = player!;
+        try {
+          await p.setPlaybackSpeed(speed);
+          if (mounted) setState(() => view.speed = speed);
+        } on Object {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text('Скорость недоступна на этом устройстве.'),
               ),
-            )
-          : !ready
-          ? const Center(child: CircularProgressIndicator(color: Colors.white))
-          : ValueListenableBuilder(
-              valueListenable: player!,
-              builder: (context, value, _) {
-                final p = player!;
-                final now = value.position.inMilliseconds.clamp(first, last);
-                return Column(
-                  children: [
-                    Expanded(
-                      child: Center(
-                        child: AspectRatio(
-                          aspectRatio: value.aspectRatio,
-                          child: widget.format == 'mp4'
-                              ? VideoPlayer(p)
-                              : const AudioArtwork(),
+            );
+          }
+        }
+      },
+      child: Padding(
+        padding: const EdgeInsets.all(10),
+        child: Text('${view.speed.toString().replaceAll(".", ",")}×'),
+      ),
+    ),
+    if (widget.format == 'mp4')
+      IconButton(
+        tooltip: view.mirror ? 'Убрать отражение' : 'Отразить видео',
+        icon: Icon(
+          Icons.flip,
+          color: view.mirror ? const Color(0xffffbe60) : null,
+        ),
+        onPressed: () => setState(() => view.mirror = !view.mirror),
+      ),
+    IconButton(
+      tooltip: full ? 'Выйти из полноэкранного режима' : 'На весь экран',
+      icon: Icon(full ? Icons.fullscreen_exit : Icons.fullscreen),
+      onPressed: fullscreen,
+    ),
+  ];
+
+  @override
+  Widget build(BuildContext context) => PopScope(
+    canPop: !full,
+    onPopInvokedWithResult: (popped, _) {
+      if (!popped && full) fullscreen();
+    },
+    child: CallbackShortcuts(
+      bindings: {
+        if (full) const SingleActivator(LogicalKeyboardKey.escape): fullscreen,
+        if (widget.view != null)
+          const SingleActivator(LogicalKeyboardKey.keyF): fullscreen,
+      },
+      child: Focus(
+        autofocus: widget.view != null,
+        child: Scaffold(
+          backgroundColor: Colors.black,
+          appBar: !visible || full
+              ? null
+              : AppBar(
+                  title: Text(widget.title, overflow: TextOverflow.ellipsis),
+                  actions: [
+                    if (ready && widget.view != null) ...tools(widget.view!),
+                  ],
+                ),
+          bottomNavigationBar: visible && !full ? widget.navigation : null,
+          body: SafeArea(
+            child: failed
+                ? Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Text(
+                          'Запись или диапазон недоступны.',
+                          style: TextStyle(color: Colors.white),
                         ),
-                      ),
+                        TextButton(
+                          onPressed: () async {
+                            final old = player;
+                            old?.removeListener(checkEnd);
+                            setState(() {
+                              player = null;
+                              ready = false;
+                              failed = false;
+                              stopping = false;
+                            });
+                            await old?.dispose();
+                            if (mounted) await load();
+                          },
+                          child: const Text(
+                            'Повторить попытку',
+                            style: TextStyle(color: Colors.white),
+                          ),
+                        ),
+                      ],
                     ),
-                    IconTheme(
-                      data: const IconThemeData(color: Colors.white),
-                      child: DefaultTextStyle(
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 12,
+                  )
+                : !ready
+                ? const Center(
+                    child: CircularProgressIndicator(color: Colors.white),
+                  )
+                : ValueListenableBuilder(
+                    valueListenable: player!,
+                    builder: (context, value, _) {
+                      final p = player!;
+                      final now = value.position.inMilliseconds.clamp(
+                        first,
+                        last,
+                      );
+                      final media = GestureDetector(
+                        key: const ValueKey('practice-surface'),
+                        behavior: HitTestBehavior.opaque,
+                        onTap: widget.view == null
+                            ? null
+                            : () => setState(
+                                () => widget.view!.visible = !visible,
+                              ),
+                        child: Center(
+                          child: AspectRatio(
+                            aspectRatio: value.aspectRatio,
+                            child: widget.format == 'mp4'
+                                ? Transform.flip(
+                                    flipX: widget.view?.mirror ?? false,
+                                    child: VideoPlayer(p),
+                                  )
+                                : const AudioArtwork(),
+                          ),
                         ),
-                        child: Row(
+                      );
+                      final controls = IconTheme(
+                        data: const IconThemeData(color: Colors.white),
+                        child: DefaultTextStyle(
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 12,
+                          ),
+                          child: Row(
+                            children: [
+                              IconButton(
+                                color: Colors.white,
+                                tooltip: value.isPlaying
+                                    ? 'Пауза'
+                                    : 'Воспроизвести',
+                                icon: Icon(
+                                  value.isPlaying
+                                      ? Icons.pause
+                                      : now == last
+                                      ? Icons.replay
+                                      : Icons.play_arrow,
+                                ),
+                                onPressed: stopping
+                                    ? null
+                                    : () async {
+                                        if (value.isPlaying) {
+                                          await p.pause();
+                                          return;
+                                        }
+                                        if (now == last) {
+                                          await p.seekTo(
+                                            Duration(milliseconds: first),
+                                          );
+                                        }
+                                        if (mounted) await p.play();
+                                      },
+                              ),
+                              Text(
+                                clipTime(
+                                  now == last
+                                      ? last - first
+                                      : (now - first) ~/ 1000 * 1000,
+                                ),
+                              ),
+                              Expanded(
+                                child: Slider(
+                                  activeColor: const Color(0xffffbe60),
+                                  value: (now - first).toDouble(),
+                                  max: (last - first).toDouble(),
+                                  onChanged: (ms) => p.seekTo(
+                                    Duration(milliseconds: first + ms.round()),
+                                  ),
+                                ),
+                              ),
+                              Text(clipTime(last - first)),
+                              const SizedBox(width: 18),
+                            ],
+                          ),
+                        ),
+                      );
+                      if (!full) {
+                        return Column(
                           children: [
-                            IconButton(
-                              color: Colors.white,
-                              tooltip: value.isPlaying
-                                  ? 'Пауза'
-                                  : 'Воспроизвести',
-                              icon: Icon(
-                                value.isPlaying
-                                    ? Icons.pause
-                                    : now == last
-                                    ? Icons.replay
-                                    : Icons.play_arrow,
-                              ),
-                              onPressed: stopping
-                                  ? null
-                                  : () async {
-                                      if (value.isPlaying) {
-                                        await p.pause();
-                                        return;
-                                      }
-                                      if (now == last) {
-                                        await p.seekTo(
-                                          Duration(milliseconds: first),
-                                        );
-                                      }
-                                      if (mounted) await p.play();
-                                    },
-                            ),
-                            Text(
-                              clipTime(
-                                now == last
-                                    ? last - first
-                                    : (now - first) ~/ 1000 * 1000,
-                              ),
-                            ),
-                            Expanded(
-                              child: Slider(
-                                activeColor: const Color(0xffffbe60),
-                                value: (now - first).toDouble(),
-                                max: (last - first).toDouble(),
-                                onChanged: (ms) => p.seekTo(
-                                  Duration(milliseconds: first + ms.round()),
+                            Expanded(child: media),
+                            if (visible) controls,
+                          ],
+                        );
+                      }
+                      return Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          media,
+                          if (visible) ...[
+                            Align(
+                              alignment: Alignment.topRight,
+                              child: Material(
+                                color: Colors.black54,
+                                textStyle: const TextStyle(color: Colors.white),
+                                child: IconTheme(
+                                  data: const IconThemeData(
+                                    color: Colors.white,
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: tools(widget.view!),
+                                  ),
                                 ),
                               ),
                             ),
-                            Text(clipTime(last - first)),
-                            const SizedBox(width: 18),
+                            Align(
+                              alignment: Alignment.bottomCenter,
+                              child: ColoredBox(
+                                color: Colors.black54,
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [controls, widget.navigation!],
+                                ),
+                              ),
+                            ),
                           ],
-                        ),
-                      ),
-                    ),
-                  ],
-                );
-              },
-            ),
+                        ],
+                      );
+                    },
+                  ),
+          ),
+        ),
+      ),
     ),
   );
 }

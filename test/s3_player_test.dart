@@ -54,7 +54,11 @@ class _TestPlayer extends VideoPlayerPlatform {
   @override
   Future<void> setVolume(int playerId, double volume) async {}
   @override
-  Future<void> setPlaybackSpeed(int playerId, double speed) async {}
+  Future<void> setPlaybackSpeed(int playerId, double speed) async {
+    rate = speed;
+  }
+
+  double rate = 1;
   @override
   Future<void> setLooping(int playerId, bool looping) async {}
   @override
@@ -118,6 +122,36 @@ void main() {
     await t.pump();
     await t.pump(const Duration(milliseconds: 200));
   }
+
+  testWidgets(
+    'Practice keeps mirror speed and fullscreen while changing clips',
+    (t) async {
+      await startLesson(t, [
+        localClip('A', 3000, 6000),
+        localClip('B', 8000, 16000),
+      ]);
+      await t.tap(find.byTooltip('Скорость занятия'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('0,75×'));
+      await t.pumpAndSettle();
+      await t.tap(find.byTooltip('Отразить видео'));
+      await t.tap(find.byTooltip('На весь экран'));
+      await t.pump();
+      await t.tap(find.byKey(const ValueKey('practice-surface')));
+      await t.pump();
+      expect(find.byTooltip('Убрать отражение'), findsNothing);
+      await t.tap(find.byKey(const ValueKey('practice-surface')));
+      await t.pump();
+      player.rate = 1;
+      await reach(t, 6100);
+      expect(player.rate, 0.75);
+      expect(find.byTooltip('Убрать отражение'), findsOneWidget);
+      expect(find.byTooltip('Выйти из полноэкранного режима'), findsOneWidget);
+      await t.binding.handlePopRoute();
+      await t.pump();
+      expect(find.byTooltip('На весь экран'), findsOneWidget);
+    },
+  );
 
   testWidgets(
     'A video and audio collection crosses a clip boundary once and ends at EOF',
