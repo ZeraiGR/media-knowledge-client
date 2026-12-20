@@ -422,3 +422,10 @@ The active step is synced when a clip starts. «Продолжить» reopens t
 clip at its beginning, even after reordering on another device. Completing
 the last step or removing the active reference clears the bookmark. A copy
 starts from the first clip. Recording playback position is independent.
+
+## Repeat a session (client 0.1.29)
+
+Use «Повторять занятие по кругу» in the session player. After the last clip,
+playback restarts at the first available clip. The setting is local to this
+session. Disabling it keeps the pause and current position. Clip transitions
+can include a loading delay. Offline use requires local copies of each source.

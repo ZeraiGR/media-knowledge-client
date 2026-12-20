@@ -269,6 +269,7 @@ class _CollectionPlayerState extends State<CollectionPlayer> {
   late int index = widget.startIndex;
   int generation = 0;
   bool finished = false;
+  bool repeat = false;
   void select(int next) {
     setState(() {
       index = next;
@@ -285,6 +286,8 @@ class _CollectionPlayerState extends State<CollectionPlayer> {
     }
     if (index + 1 < widget.items.length) {
       select(index + 1);
+    } else if (repeat) {
+      select(0);
     } else {
       setState(() => finished = true);
       widget.onStep?.call('');
@@ -318,7 +321,9 @@ class _CollectionPlayerState extends State<CollectionPlayer> {
                 tooltip: 'Предыдущий фрагмент',
                 color: Colors.white,
                 disabledColor: Colors.white38,
-                onPressed: index > 0 ? () => select(index - 1) : null,
+                onPressed: index > 0 || repeat
+                    ? () => select((index - 1) % widget.items.length)
+                    : null,
                 icon: const Icon(Icons.skip_previous),
               ),
               Expanded(
@@ -357,10 +362,24 @@ class _CollectionPlayerState extends State<CollectionPlayer> {
                   tooltip: 'Следующий фрагмент',
                   color: Colors.white,
                   disabledColor: Colors.white38,
-                  onPressed: index + 1 < widget.items.length
-                      ? () => select(index + 1)
+                  onPressed: index + 1 < widget.items.length || repeat
+                      ? () => select((index + 1) % widget.items.length)
                       : null,
                   icon: const Icon(Icons.skip_next),
+                ),
+              if (!finished)
+                Semantics(
+                  toggled: repeat,
+                  child: IconButton(
+                    tooltip: repeat
+                        ? 'Выключить повтор занятия'
+                        : 'Повторять занятие по кругу',
+                    onPressed: () => setState(() => repeat = !repeat),
+                    icon: Icon(
+                      repeat ? Icons.repeat_on : Icons.repeat,
+                      color: repeat ? const Color(0xffffbe60) : Colors.white,
+                    ),
+                  ),
                 ),
             ],
           ),

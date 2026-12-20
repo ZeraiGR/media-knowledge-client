@@ -191,6 +191,53 @@ void main() {
     },
   );
 
+  for (final size in [1, 2]) {
+    testWidgets(
+      'Repeat whole collection of $size and stop after disabling it',
+      (t) async {
+        t.view.physicalSize = const Size(320, 680);
+        t.view.devicePixelRatio = 1;
+        addTearDown(t.view.reset);
+        final steps = <String>[];
+        await t.pumpWidget(
+          MaterialApp(
+            home: CollectionPlayer(
+              title: 'Урок',
+              items: [
+                localClip('A', 3000, 6000),
+                if (size == 2) localClip('B', 8000, 16000, format: 'mp3'),
+              ],
+              onStep: steps.add,
+            ),
+          ),
+        );
+        await t.pump();
+        await t.pump(const Duration(milliseconds: 200));
+        await t.tap(find.byTooltip('Повторять занятие по кругу'));
+        await t.pump();
+        await reach(t, 6100);
+        if (size == 2) await reach(t, 16100);
+        expect(steps, ['A', if (size == 2) 'B', 'A']);
+        expect(player.position.inMilliseconds, 3000);
+        expect(player.playing, isTrue);
+        await t.tap(find.byTooltip('Пауза'));
+        await t.pump();
+        await t.tap(find.byTooltip('Выключить повтор занятия'));
+        await t.pump();
+        expect(player.playing, isFalse);
+        expect(player.position.inMilliseconds, 3000);
+        await t.tap(find.byTooltip('Воспроизвести'));
+        await t.pump();
+        await reach(t, 6100);
+        if (size == 2) await reach(t, 16100);
+        expect(find.text('Занятие завершено'), findsOneWidget);
+        expect(steps.last, isEmpty);
+        expect(player.playing, isFalse);
+        await t.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
+
   for (final global in [false, true]) {
     testWidgets(
       global
