@@ -153,6 +153,41 @@ void main() {
     },
   );
 
+  for (final cancel in [false, true]) {
+    testWidgets('Three passes and a five second break, cancel=$cancel', (
+      t,
+    ) async {
+      await startLesson(t, [
+        localClip('A', 3000, 6000),
+        localClip('B', 8000, 16000),
+      ]);
+      for (final choice in ['Проходов · 3', 'Пауза · 5 с']) {
+        await t.tap(find.byTooltip('Повторы фрагмента'));
+        await t.pumpAndSettle();
+        await t.tap(find.text(choice));
+        await t.pumpAndSettle();
+      }
+      for (var i = 1; i <= 2; i++) {
+        await reach(t, 6100);
+        expect(player.playing, isFalse);
+        expect(find.text('Повтор через 5 с'), findsOneWidget);
+        if (cancel) {
+          await t.tap(find.text('Отменить повтор'));
+          await t.pump(const Duration(seconds: 6));
+          expect(player.playing, isFalse);
+          expect(find.text('Отменить повтор'), findsNothing);
+          return;
+        }
+        await t.pump(const Duration(seconds: 5));
+        await t.pump();
+        expect(player.position.inMilliseconds, 3000);
+        expect(player.playing, isTrue);
+      }
+      await reach(t, 6100);
+      expect(player.position.inMilliseconds, 8000);
+    });
+  }
+
   testWidgets(
     'A video and audio collection crosses a clip boundary once and ends at EOF',
     (t) async {

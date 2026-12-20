@@ -267,6 +267,7 @@ class CollectionPlayer extends StatefulWidget {
 
 class _PracticeView {
   double speed = 1;
+  int passes = 1, pauseSeconds = 0;
   bool mirror = false, full = false, visible = true;
   Future<void> bars(bool value) async {
     try {
@@ -468,6 +469,7 @@ class _SharedPlayerState extends State<_SharedPlayer> with RouteAware {
 
   @override
   void didPushNext() {
+    if (timer != null) cancelCount();
     player?.pause();
   }
 
@@ -507,13 +509,41 @@ class _SharedPlayerState extends State<_SharedPlayer> with RouteAware {
     }
   }
 
+  int pass = 1, seconds = 0;
+  Timer? timer;
+  void cancelCount() {
+    timer?.cancel();
+    timer = null;
+    setState(() {
+      seconds = 0;
+      pass = 1;
+    });
+  }
+
+  Future<void> replayClip() async {
+    if (!mounted || ModalRoute.isCurrentOf(context) != true) return;
+    try {
+      setState(() {
+        seconds = 0;
+        pass++;
+      });
+      await player!.seekTo(Duration(milliseconds: first));
+      if (mounted && ModalRoute.isCurrentOf(context) == true) {
+        await player!.play();
+      }
+    } on Object {
+      if (mounted) setState(() => failed = true);
+    }
+  }
+
   Future<void> checkEnd() async {
     final p = player!;
     if (p.value.hasError) {
       if (mounted && !failed) setState(() => failed = true);
       return;
     }
-    if (stopping ||
+    if (timer != null ||
+        stopping ||
         failed ||
         (!p.value.isCompleted &&
             (!p.value.isPlaying || p.value.position.inMilliseconds < last))) {
@@ -523,7 +553,25 @@ class _SharedPlayerState extends State<_SharedPlayer> with RouteAware {
     try {
       await p.pause();
       if (mounted) await p.seekTo(Duration(milliseconds: last));
-      if (mounted) widget.onFinished?.call();
+      if (!mounted) return;
+      final view = widget.view;
+      if (view == null || pass >= view.passes) {
+        pass = 1;
+        widget.onFinished?.call();
+      } else if (view.pauseSeconds == 0) {
+        await replayClip();
+      } else {
+        seconds = view.pauseSeconds;
+        timer = Timer.periodic(const Duration(seconds: 1), (tick) {
+          if (seconds > 1) {
+            setState(() => seconds--);
+          } else {
+            tick.cancel();
+            timer = null;
+            unawaited(replayClip());
+          }
+        });
+      }
     } catch (_) {
       if (mounted) setState(() => failed = true);
     } finally {
@@ -533,6 +581,7 @@ class _SharedPlayerState extends State<_SharedPlayer> with RouteAware {
 
   @override
   void dispose() {
+    timer?.cancel();
     playbackRoutes.unsubscribe(this);
     player?.removeListener(checkEnd);
     player?.dispose();
@@ -551,6 +600,35 @@ class _SharedPlayerState extends State<_SharedPlayer> with RouteAware {
   }
 
   List<Widget> tools(_PracticeView view) => [
+    PopupMenuButton<int>(
+      tooltip: 'Повторы фрагмента',
+      icon: const Icon(Icons.repeat_one),
+      onSelected: (choice) {
+        cancelCount();
+        setState(() {
+          if (choice > 0) {
+            view.passes = choice;
+          } else {
+            view.pauseSeconds = -choice;
+          }
+        });
+      },
+      itemBuilder: (_) => [
+        for (final n in [1, 2, 3, 5, 10])
+          CheckedPopupMenuItem(
+            value: n,
+            checked: view.passes == n,
+            child: Text(n == 1 ? 'Один проход' : 'Проходов · $n'),
+          ),
+        const PopupMenuDivider(),
+        for (final n in [0, 2, 5, 10])
+          CheckedPopupMenuItem(
+            value: -n,
+            checked: view.pauseSeconds == n,
+            child: Text(n == 0 ? 'Без паузы' : 'Пауза · $n с'),
+          ),
+      ],
+    ),
     PopupMenuButton<double>(
       tooltip: 'Скорость занятия',
       initialValue: view.speed,
@@ -685,7 +763,7 @@ class _SharedPlayerState extends State<_SharedPlayer> with RouteAware {
                           ),
                         ),
                       );
-                      final controls = IconTheme(
+                      final bar = IconTheme(
                         data: const IconThemeData(color: Colors.white),
                         child: DefaultTextStyle(
                           style: const TextStyle(
@@ -744,6 +822,54 @@ class _SharedPlayerState extends State<_SharedPlayer> with RouteAware {
                           ),
                         ),
                       );
+                      final controls = Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if ((widget.view?.passes ?? 1) > 1)
+                            Text(
+                              'Проход $pass из ${widget.view!.passes}',
+                              style: const TextStyle(color: Colors.white70),
+                            ),
+                          bar,
+                        ],
+                      );
+                      if (seconds > 0) {
+                        return Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            IgnorePointer(child: media),
+                            Center(
+                              child: Material(
+                                color: Colors.black87,
+                                borderRadius: BorderRadius.circular(14),
+                                child: Padding(
+                                  padding: const EdgeInsets.all(14),
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text(
+                                        'Повтор через $seconds с',
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                        ),
+                                      ),
+                                      TextButton(
+                                        onPressed: cancelCount,
+                                        child: const Text(
+                                          'Отменить повтор',
+                                          style: TextStyle(
+                                            color: Color(0xffffbe60),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        );
+                      }
                       if (!full) {
                         return Column(
                           children: [
