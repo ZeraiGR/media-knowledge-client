@@ -344,9 +344,12 @@ class LibraryApi {
     String id,
     String field, [
     Map<String, Object>? data,
+    String? grantId,
   ]) async => await _request(
     data == null ? 'GET' : 'POST',
-    'videos/$id/$field',
+    grantId == null
+        ? 'videos/$id/$field'
+        : 'reader/grants/$grantId/videos/$id/$field',
     data,
   ).timeout(const Duration(seconds: 4));
 

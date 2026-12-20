@@ -317,7 +317,7 @@ void main() {
           jsonEncode(
             allowed
                 ? [
-                    {'chatId': chat, 'title': 'Class'},
+                    {'chatId': chat, 'title': 'Class', 'grantId': 'first'},
                   ]
                 : [],
           ),
@@ -328,10 +328,25 @@ void main() {
         return http.Response(
           jsonEncode({
             'title': 'Class',
+            'grantId': 'first',
             'videos': [
               {'id': id, 'title': 'Lesson', 'description': '', 'format': 'mp4'},
             ],
             'posts': [],
+          }),
+          200,
+        );
+      }
+      if (path == '/api/v1/reader/grants/first/videos/$id/position') {
+        return http.Response('{"version":0,"ms":0,"op":""}', 200);
+      }
+      if (path == '/api/v1/reader/grants/first/videos/$id/annotations') {
+        return http.Response(
+          jsonEncode({
+            'version': 1,
+            'items': [
+              {'id': 'a' * 32, 'tab': 0, 'name': 'My private note', 'ms': 2000},
+            ],
           }),
           200,
         );
@@ -349,10 +364,16 @@ void main() {
     await tester.pumpAndSettle();
     expect(player.playing, isTrue);
     expect(find.byType(S3Player), findsOneWidget);
+    expect(find.text('My private note'), findsOneWidget);
+    expect(find.byTooltip('Действия с записью'), findsNothing);
+    await tester.tap(find.byTooltip('Добавить'));
+    await tester.pumpAndSettle();
+    expect(find.byType(TextField), findsOneWidget);
     allowed = false;
     await tester.pump(const Duration(seconds: 16));
     await tester.pumpAndSettle();
     expect(find.byType(S3Player), findsNothing);
+    expect(find.byType(TextField), findsNothing);
     expect(find.text('Доступ к чату закрыт.'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });

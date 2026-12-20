@@ -65,6 +65,26 @@ The app does not fetch remote images embedded in posts.
 The player resumes at the saved position and waits for Play. The client
 can request a fresh URL for the same video on a
 stream error. Video compatibility depends on device codecs. Keep the original.
+## Reader invitations (client 0.1.18, API 0.1.11)
+
+Use “Настройки” → “Участники и доступ” → “Пригласить читателя” on an
+enabled server. Choose a chat and the exact recipient login. Share the
+single-use link privately. The invitation expires after 24 hours and grants
+no network access. The recipient needs a separate Tailscale login with access
+to the private server. Do not share the owner's credentials.
+
+On a new installation open “По приглашению”, paste the link, verify the
+server and accept the chat. On another device choose “У меня уже есть доступ”
+and paste the HTTPS address or original invitation. This sends only a request
+for existing grants and does not redeem the code again. Reader login is
+separate from the owner library and requires a connection.
+
+Readers can play confirmed media, read posts and keep private notes and
+positions. Changes sync through the server. Unsent changes live in the
+current chat session only. The client checks access every 15 seconds while
+the chat is open. Revocation stops new playback links. Previously issued
+links can remain valid for up to 15 minutes.
+
 ## Owner account (client 0.1.17, API 0.1.10)
 
 Open “Настройки” → “Профиль”. The sheet shows the signed-in owner's
@@ -79,8 +99,7 @@ version and pending changes to the original server and account ID. The binding
 survives offline restarts. On another server the previous profile is not sent.
 Reopen the library with Tailscale to sync changes. API 0.1.9 supports legacy
 profile sync without an account ID or network display name. Deploy 0.1.10
-first for account support. Only the owner can connect. There is no guest or
-account switching flow in this version.
+first for account support. Version 0.1.17 only supports the owner.
 
 ## Offline copies (client 0.1.16)
 

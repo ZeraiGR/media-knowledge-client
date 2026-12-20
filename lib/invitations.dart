@@ -11,6 +11,7 @@ import 'design.dart';
 import 'library_api.dart';
 import 's3_player.dart';
 import 'settings.dart';
+import 'study_sync.dart';
 
 String _error(Object e) => e is LibraryError
     ? e.message
@@ -247,6 +248,7 @@ class _ReaderAccessState extends State<ReaderAccess> {
   List<Map> chats = [];
   String? error;
   bool busy = false;
+  bool existing = false;
   final link = TextEditingController();
   static const key = 'reader.lastServer';
 
@@ -307,6 +309,49 @@ class _ReaderAccessState extends State<ReaderAccess> {
 
   Future<void> accept() async {
     final invite = parseInvitation(link.text);
+    if (existing) {
+      final server = invite?.server ?? serverOrigin(link.text);
+      if (server == null || !server.host.endsWith('.ts.net')) {
+        setState(
+          () => error =
+              'Вставьте приглашение или HTTPS-адрес медиатеки в Tailscale.',
+        );
+        return;
+      }
+      setState(() {
+        busy = true;
+        error = null;
+      });
+      try {
+        if (!await confirm(
+              'Подключить устройство?',
+              'Запросить доступные вам чаты на ${server.origin}? Код приглашения не отправляется.',
+              'Открыть чаты',
+            ) ||
+            !mounted) {
+          return;
+        }
+        final reader = LibraryApi(server, widget.client);
+        final available = await reader.sharedChats();
+        if (!mounted) return;
+        if (available.isEmpty) {
+          error =
+              'У этого аккаунта пока нет доступных чатов. Проверьте логин Tailscale.';
+          return;
+        }
+        await widget.prefs.setString(key, server.origin);
+        if (!mounted) return;
+        api = reader;
+        chats = available;
+        link.clear();
+        existing = false;
+      } catch (e) {
+        error = _error(e);
+      } finally {
+        if (mounted) setState(() => busy = false);
+      }
+      return;
+    }
     if (invite == null) {
       setState(
         () => error = 'Вставьте ссылку приглашения в закрытую медиатеку.',
@@ -337,12 +382,11 @@ class _ReaderAccessState extends State<ReaderAccess> {
           !mounted) {
         return;
       }
+      final accepted = await reader.redeem(invite.token, accept: true);
       await widget.prefs.setString(key, invite.server.origin);
       if (!mounted) return;
       api = reader;
       chats = [];
-      final accepted = await reader.redeem(invite.token, accept: true);
-      if (!mounted) return;
       link.clear();
       await refresh();
       if (mounted && chats.any((c) => c['chatId'] == accepted['chatId'])) {
@@ -359,7 +403,8 @@ class _ReaderAccessState extends State<ReaderAccess> {
     await Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (_) => _ReaderChat(api!, chat['chatId'] as String),
+        builder: (_) =>
+            _ReaderChat(api!, chat['chatId'] as String, widget.prefs),
       ),
     );
     if (mounted) await refresh();
@@ -376,8 +421,10 @@ class _ReaderAccessState extends State<ReaderAccess> {
           child: ListView(
             padding: const EdgeInsets.all(18),
             children: [
-              const Text(
-                'Включите Tailscale под своим логином. Вставьте приглашение, которое прислал владелец.',
+              Text(
+                existing
+                    ? 'Включите Tailscale под тем же логином. Вставьте адрес медиатеки или прежнее приглашение.'
+                    : 'Включите Tailscale под своим логином. Вставьте приглашение, которое прислал владелец.',
               ),
               const SizedBox(height: 16),
               TextField(
@@ -386,14 +433,35 @@ class _ReaderAccessState extends State<ReaderAccess> {
                 autocorrect: false,
                 enableSuggestions: false,
                 obscureText: true,
-                decoration: const InputDecoration(
-                  labelText: 'Ссылка приглашения',
+                decoration: InputDecoration(
+                  labelText: existing
+                      ? 'Адрес или приглашение'
+                      : 'Ссылка приглашения',
                 ),
               ),
               const SizedBox(height: 16),
               FilledButton(
                 onPressed: busy ? null : accept,
-                child: Text(busy ? 'Проверяем доступ…' : 'Открыть по ссылке'),
+                child: Text(
+                  busy
+                      ? 'Проверяем доступ…'
+                      : existing
+                      ? 'Подключить устройство'
+                      : 'Открыть по ссылке',
+                ),
+              ),
+              TextButton(
+                onPressed: busy
+                    ? null
+                    : () => setState(() {
+                        existing = !existing;
+                        error = null;
+                      }),
+                child: Text(
+                  existing
+                      ? 'У меня новое приглашение'
+                      : 'У меня уже есть доступ',
+                ),
               ),
               if (error != null)
                 Text(
@@ -430,7 +498,8 @@ class _ReaderAccessState extends State<ReaderAccess> {
 }
 
 class _ReaderChat extends StatefulWidget {
-  const _ReaderChat(this.api, this.id);
+  const _ReaderChat(this.api, this.id, this.prefs);
+  final SharedPreferences prefs;
   final LibraryApi api;
   final String id;
   @override
@@ -440,6 +509,32 @@ class _ReaderChat extends StatefulWidget {
 class _ReaderChatState extends State<_ReaderChat> with WidgetsBindingObserver {
   Timer? timer;
   Map? chat, playing;
+  final studies = <String, StudySync>{};
+  void clearAccess() {
+    studies.clear();
+    chat = null;
+    playing = null;
+    if (!mounted) return;
+    final page = ModalRoute.of(context);
+    if (page != null && page.isActive && !page.isCurrent) {
+      Navigator.of(context).popUntil((route) => route == page);
+    }
+  }
+
+  Future<void> checkAccess() async {
+    final rows = await widget.api.sharedChats();
+    if (!rows.any(
+      (c) => c['chatId'] == widget.id && c['grantId'] == chat?['grantId'],
+    )) {
+      throw const LibraryError('Доступ к чату закрыт.');
+    }
+    for (final study in studies.values.toList()) {
+      if (mounted && (playing?['id'] == study.id || study.pending)) {
+        unawaited(study.refresh());
+      }
+    }
+  }
+
   String? error;
   bool busy = false;
 
@@ -471,19 +566,23 @@ class _ReaderChatState extends State<_ReaderChat> with WidgetsBindingObserver {
     busy = true;
     try {
       if (check) {
-        final rows = await widget.api.sharedChats();
-        if (rows.any((c) => c['chatId'] == widget.id)) return;
-        throw const LibraryError('Доступ к чату закрыт.');
+        await checkAccess();
+        return;
       }
-      chat = await widget.api.sharedChat(widget.id);
+      final data = await widget.api.sharedChat(widget.id);
+      if (chat != null && data['grantId'] != chat!['grantId']) {
+        throw const LibraryError(
+          'Аккаунт или разрешение изменились. Откройте чат заново.',
+        );
+      }
+      chat = data;
       if (playing != null &&
           !(chat!['videos'] as List).any((v) => v['id'] == playing!['id'])) {
         playing = null;
       }
       error = null;
     } catch (e) {
-      chat = null;
-      playing = null;
+      clearAccess();
       error = _error(e);
     } finally {
       busy = false;
@@ -497,6 +596,7 @@ class _ReaderChatState extends State<_ReaderChat> with WidgetsBindingObserver {
     if (item != null) {
       return S3Player(
         readOnly: true,
+        study: studies[item['id']],
         videoId: item['id'],
         title: item['title'],
         format: item['format'],
@@ -535,7 +635,21 @@ class _ReaderChatState extends State<_ReaderChat> with WidgetsBindingObserver {
                         leading: const Icon(LucideIcons.play),
                         title: Text(v['title']),
                         subtitle: Text(v['description']),
-                        onTap: () => setState(() => playing = v),
+                        onTap: () => setState(() {
+                          if (data['grantId'] case final String grant) {
+                            studies.putIfAbsent(
+                              v['id'],
+                              () => StudySync(
+                                widget.api,
+                                widget.prefs,
+                                v['id'],
+                                v['format'],
+                                grantId: grant,
+                              ),
+                            );
+                          }
+                          playing = v;
+                        }),
                       ),
                     ),
                   for (final p in data['posts'] as List)

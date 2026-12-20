@@ -250,7 +250,9 @@ class _S3PlayerState extends State<S3Player>
       if (request != null && _key != null && key != _key) {
         throw StateError('Unexpected video');
       }
-      if (!widget.readOnly) _prefs ??= await SharedPreferences.getInstance();
+      if (!widget.readOnly || widget.study?.isReader == true) {
+        _prefs ??= await SharedPreferences.getInstance();
+      }
       if (!mounted) return;
       final player = _player = local == null
           ? VideoPlayerController.networkUrl(uri!)
@@ -373,7 +375,12 @@ class _S3PlayerState extends State<S3Player>
   }
 
   Future<void> _save({required bool force}) async {
-    if (widget.readOnly || _key == null || _loading || _editing) return;
+    if ((widget.readOnly && widget.study?.isReader != true) ||
+        _key == null ||
+        _loading ||
+        _editing) {
+      return;
+    }
     final ms = _position.inMilliseconds;
     final delta = (ms - _lastMs).abs();
     if (delta == 0 || !force && delta < 2000) return;
@@ -474,6 +481,7 @@ class _S3PlayerState extends State<S3Player>
   }
 
   Future<void> _listClips() async {
+    if (widget.readOnly) return;
     final rows = annotations(
       _prefs!,
       widget.videoId!,
@@ -707,7 +715,7 @@ class _S3PlayerState extends State<S3Player>
         player != null &&
         _error == null &&
         !_loading &&
-        !widget.readOnly &&
+        (!widget.readOnly || widget.study?.isReader == true) &&
         (docked ||
             MediaQuery.orientationOf(context) == Orientation.portrait ||
             _editing)) {
@@ -866,10 +874,17 @@ class _S3PlayerState extends State<S3Player>
               const Text(
                 'Позиция изменена на другом устройстве. Откройте запись заново.',
               )
+            else if (widget.study?.isReader == true &&
+                widget.study!.notesTooLarge)
+              const Text(
+                'Сократите заметки до 1 МиБ. Изменения пока не отправлены.',
+              )
             else if (widget.study?.notesTooLarge == true)
               const Text(
                 'Разметка сохранена только здесь. Сократите её до 1 МиБ для синхронизации.',
               )
+            else if (widget.study?.isReader == true && widget.study!.pending)
+              const Text('Изменения пока не отправлены. Оставьте чат открытым.')
             else if (widget.study?.pending == true)
               const Text('Сохранено на устройстве. Ожидается синхронизация.'),
             Expanded(
@@ -877,6 +892,9 @@ class _S3PlayerState extends State<S3Player>
               child: RecordNotes(
                 learning: widget.learning,
                 saveNotes: widget.study?.saveNotes,
+                readerNotes: widget.study?.isReader == true
+                    ? widget.study!.readerNotes
+                    : null,
                 id: widget.videoId!,
                 title: _title,
                 prefs: _prefs!,
@@ -1026,7 +1044,7 @@ class _S3PlayerState extends State<S3Player>
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          if (_fullscreen)
+                          if (_fullscreen && !widget.readOnly)
                             IconButton(
                               tooltip: 'Фрагменты',
                               onPressed: _listClips,

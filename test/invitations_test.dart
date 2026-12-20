@@ -59,6 +59,39 @@ void main() {
   );
 
   testWidgets(
+    'A second device only queries existing grants and never resends the code',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final paths = <String>[];
+      final client = MockClient((request) async {
+        expect(request.url.origin, server.origin);
+        expect(request.method, 'GET');
+        expect(request.body, isEmpty);
+        expect(request.headers.containsKey('X-Media-Knowledge-Account'), false);
+        paths.add(request.url.path);
+        return http.Response(
+          '[{"chatId":"a","title":"Class","grantId":"g"}]',
+          200,
+        );
+      });
+      await tester.pumpWidget(MaterialApp(home: ReaderAccess(client, prefs)));
+      await tester.tap(find.text('У меня уже есть доступ'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), link);
+      await tester.tap(find.text('Подключить устройство'));
+      await tester.pumpAndSettle();
+      expect(paths, isEmpty);
+      await tester.tap(find.text('Открыть чаты'));
+      await tester.pumpAndSettle();
+      expect(paths, ['/api/v1/reader/chats']);
+      expect(prefs.getKeys(), {'reader.lastServer'});
+      expect(prefs.getString('reader.lastServer'), server.origin);
+      expect(find.text('Class'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
     'Reader confirms address and chat separately. Revocation clears visible content',
     (tester) async {
       SharedPreferences.setMockInitialValues({'profile': 'Owner'});

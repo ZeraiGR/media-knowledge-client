@@ -22,9 +22,16 @@ int? savedPosition(SharedPreferences prefs, String key) {
 // Keep the server snapshot and unsent edits in one preference per field.
 // Legacy keys are left intact for rollback and used until the first import.
 class StudySync extends ChangeNotifier {
-  StudySync(this.api, this.prefs, this.id, String format)
+  StudySync(this.api, this.prefs, this.id, String format, {this.grantId})
     : positionKey = 'video.positionMs.$id.$format';
 
+  // Reader state lives only in this chat session. Never import legacy
+  // owner settings or replay pending edits under another grant.
+  final String? grantId;
+  bool get isReader => grantId != null;
+  final _memory = <String, Map<String, dynamic>>{};
+  List<Annotation> readerNotes() =>
+      List<Annotation>.from(_memory[_notesKey]?['items'] ?? const []);
   final LibraryApi api;
   final SharedPreferences prefs;
   final String id, positionKey;
@@ -35,24 +42,37 @@ class StudySync extends ChangeNotifier {
   bool _positionFailed = false, _notesFailed = false;
   bool get pending => _positionFailed || _notesFailed;
   Future<void>? _positionRequest, _notesRequest;
-  int get position => savedPosition(prefs, positionKey) ?? 0;
+  int get position => isReader
+      ? (_memory[_positionKey]?['ms'] as int? ?? 0)
+      : savedPosition(prefs, positionKey) ?? 0;
 
   Map<String, dynamic>? _read(String key) {
+    if (isReader) return _memory[key];
     final raw = prefs.getString(key);
     return raw == null ? null : jsonDecode(raw) as Map<String, dynamic>;
   }
 
   Future<void> _write(String key, Map<String, dynamic> state) async {
     if (key == _notesKey) _dirtyNotes = state['base'] != null;
+    if (isReader) {
+      _memory[key] = state;
+      return;
+    }
     if (!await prefs.setString(key, jsonEncode(state))) {
       throw StateError('Local save failed');
     }
   }
 
-  bool get _dirtyPosition => prefs.containsKey(_positionKey)
-      ? _read(_positionKey)!['op'] != null
-      : prefs.containsKey(positionKey);
-  late bool _dirtyNotes = prefs.containsKey(_notesKey)
+  bool get _dirtyPosition {
+    if (isReader) return _memory[_positionKey]?['op'] != null;
+    return prefs.containsKey(_positionKey)
+        ? _read(_positionKey)!['op'] != null
+        : prefs.containsKey(positionKey);
+  }
+
+  late bool _dirtyNotes = isReader
+      ? false
+      : prefs.containsKey(_notesKey)
       ? _read(_notesKey)!['base'] != null
       : prefs.containsKey('video.annotations.$id');
 
@@ -87,7 +107,7 @@ class StudySync extends ChangeNotifier {
     try {
       do {
         var local = _read(_positionKey);
-        final legacy = prefs.getInt(positionKey);
+        final legacy = isReader ? null : prefs.getInt(positionKey);
         if (local == null && legacy != null && legacy >= 0) {
           local = {'version': 0, 'ms': legacy, 'op': _id()};
           await _write(_positionKey, local);
@@ -103,6 +123,7 @@ class StudySync extends ChangeNotifier {
                   'ms': local['ms'] as int,
                   'op': op as String,
                 },
+          grantId,
         );
         final version = remote['version'] as int;
         final ms = remote['ms'] as int;
@@ -151,7 +172,8 @@ class StudySync extends ChangeNotifier {
   Future<void> _syncNotes() async {
     if (notesTooLarge) return;
     try {
-      if (!prefs.containsKey(_notesKey) &&
+      if (!isReader &&
+          !prefs.containsKey(_notesKey) &&
           prefs.containsKey('video.annotations.$id')) {
         final legacy = annotations(prefs, id);
         if (legacy.isNotEmpty) {
@@ -192,6 +214,7 @@ class StudySync extends ChangeNotifier {
           writing
               ? {'version': before!['version'] as int, 'items': sent!}
               : null,
+          grantId,
         );
         final version = remote['version'] as int;
         final latest = _read(_notesKey);

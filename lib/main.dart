@@ -228,15 +228,14 @@ class _MediaKnowledgeAppState extends State<MediaKnowledgeApp>
                     onPressed: () => _connect(context),
                     child: const Text('Подключить медиатеку'),
                   ),
-                  if (const bool.fromEnvironment('MK_READER_ACCESS'))
-                    Preference(LucideIcons.usersRound, 'По приглашению', () {
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => ReaderAccess(_client, prefs),
-                        ),
-                      );
-                    }),
+                  Preference(LucideIcons.usersRound, 'По приглашению', () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => ReaderAccess(_client, prefs),
+                      ),
+                    );
+                  }),
                   const SizedBox(height: 18),
                   Preference(
                     LucideIcons.info,

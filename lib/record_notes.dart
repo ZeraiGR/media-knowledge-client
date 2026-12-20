@@ -27,9 +27,11 @@ class RecordNotes extends StatefulWidget {
     required this.share,
     this.onEdit,
     this.saveNotes,
+    this.readerNotes,
     this.learning,
   });
   final Future<void> Function(List<Annotation>)? saveNotes;
+  final List<Annotation> Function()? readerNotes;
   final LearningPlan? learning;
   final String id, title;
   final int duration;
@@ -48,11 +50,15 @@ class RecordNotes extends StatefulWidget {
 }
 
 class _RecordNotesState extends State<RecordNotes> {
-  late RecordTabs tabs = RecordTabs.load(widget.prefs);
+  List<Annotation> _items() =>
+      widget.readerNotes?.call() ?? annotations(widget.prefs, widget.id);
+  late RecordTabs tabs = widget.readerNotes != null
+      ? RecordTabs([0], {})
+      : RecordTabs.load(widget.prefs);
   late int tab = tabs.visible.contains(widget.initialTab)
       ? widget.initialTab!
       : tabs.visible.first;
-  late List<Annotation> items = annotations(widget.prefs, widget.id);
+  late List<Annotation> items = _items();
 
   @override
   void initState() {
@@ -61,6 +67,7 @@ class _RecordNotesState extends State<RecordNotes> {
   }
 
   void _reloadTabs() {
+    if (widget.readerNotes != null) return;
     setState(() {
       tabs = RecordTabs.load(widget.prefs);
       if (!tabs.visible.contains(tab)) tab = tabs.visible.first;
@@ -75,7 +82,7 @@ class _RecordNotesState extends State<RecordNotes> {
       RecordTabs.changes(widget.prefs).addListener(_reloadTabs);
       _reloadTabs();
     }
-    if (widget.saveNotes != null) items = annotations(widget.prefs, widget.id);
+    if (widget.saveNotes != null) items = _items();
   }
 
   final scroll = ScrollController();
@@ -134,7 +141,7 @@ class _RecordNotesState extends State<RecordNotes> {
         throw StateError('Write failed');
       }
       if (!mounted) return;
-      setState(() => items = annotations(widget.prefs, widget.id));
+      setState(() => items = _items());
       widget.onChanged();
       return;
     } catch (_) {}
@@ -146,7 +153,7 @@ class _RecordNotesState extends State<RecordNotes> {
         ? await widget.editClip(original)
         : await editText(original);
     if (mounted && entry != null) {
-      final next = annotations(widget.prefs, widget.id);
+      final next = _items();
       final index = original == null
           ? -1
           : next.indexWhere((e) => mapEquals(e, original));
@@ -243,7 +250,7 @@ class _RecordNotesState extends State<RecordNotes> {
       bottom: true,
     );
     if (ok == true && mounted) {
-      final next = annotations(widget.prefs, widget.id);
+      final next = _items();
       final index = next.indexWhere((e) => mapEquals(e, item));
       if (index < 0) return failure('Запись изменилась. Проверьте её ещё раз.');
       await persist(next..removeAt(index));
@@ -412,22 +419,25 @@ class _RecordNotesState extends State<RecordNotes> {
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
-                  ActionDots('Действия с записью', [
-                    (
-                      LucideIcons.share2,
-                      'Поделиться',
-                      () => widget.share(null),
-                    ),
-                    if (widget.onEdit != null)
-                      (LucideIcons.pencil, 'Редактировать', widget.onEdit!),
-                  ]),
+                  if (widget.readerNotes == null)
+                    ActionDots('Действия с записью', [
+                      (
+                        LucideIcons.share2,
+                        'Поделиться',
+                        () => widget.share(null),
+                      ),
+                      if (widget.onEdit != null)
+                        (LucideIcons.pencil, 'Редактировать', widget.onEdit!),
+                    ]),
                 ],
               ),
               const SizedBox(height: 8),
               const Divider(),
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 6),
-                child: tabsRow(desktop),
+                child: widget.readerNotes == null
+                    ? tabsRow(desktop)
+                    : const Text('Мои заметки видны только мне'),
               ),
               const Divider(),
               const SizedBox(height: 10),
