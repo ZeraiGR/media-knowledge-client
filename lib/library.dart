@@ -10,6 +10,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'chat_forms.dart';
 import 'design.dart';
+import 'invitations.dart';
 import 'library_api.dart';
 import 'learning_plan.dart';
 import 'offline_library.dart';
@@ -1204,9 +1205,12 @@ class _VideoLibraryState extends State<VideoLibrary>
                       style: Theme.of(ctx).textTheme.bodySmall,
                     ),
                   const SizedBox(height: 6),
-                  const Text(
-                    'Медиатека доступна только владельцу через Tailscale.',
-                  ),
+                  if (workspace.profile.account?.invitations == true)
+                    ManageInvitations(api, userChats.toList())
+                  else
+                    const Text(
+                      'Медиатека доступна только владельцу через Tailscale.',
+                    ),
                   const SizedBox(height: 12),
                   Preference(LucideIcons.server, 'Подключение', () {
                     Navigator.pop(ctx);

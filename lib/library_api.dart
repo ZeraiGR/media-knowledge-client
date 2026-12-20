@@ -166,6 +166,20 @@ class LibraryApi {
     final body = await res.stream.toBytes().timeout(
       const Duration(seconds: 10),
     );
+    if (path.startsWith('reader/') &&
+        (res.statusCode == 403 || res.statusCode == 404)) {
+      throw const LibraryError(
+        'Доступ закрыт. Проверьте аккаунт Tailscale или запросите новое приглашение.',
+      );
+    }
+    if (path == 'invitations' && res.statusCode == 409) {
+      throw const LibraryError(
+        'Проверьте чат и список участников. Возможно, приглашение уже есть.',
+      );
+    }
+    if (path == 'invitations' && res.statusCode == 400) {
+      throw const LibraryError('Укажите логин другого пользователя Tailscale.');
+    }
     if (res.statusCode == 403) {
       throw const LibraryError(
         'Проверьте, что в Tailscale выбран аккаунт владельца медиатеки.',
@@ -335,6 +349,42 @@ class LibraryApi {
     'videos/$id/$field',
     data,
   ).timeout(const Duration(seconds: 4));
+
+  Future<List<Map>> invitations() async =>
+      (await _request('GET', 'invitations') as List).cast<Map>();
+
+  Future<String> invite(String chat, String login) async {
+    final result = await _request('POST', 'invitations', {
+      'chatId': chat,
+      'login': login,
+    });
+    return Uri(
+      scheme: 'mediaknowledge',
+      host: 'invite',
+      queryParameters: {'server': origin.origin},
+      fragment: result['token'] as String,
+    ).toString();
+  }
+
+  Future<void> revoke(String id) async {
+    await _request('POST', 'invitations/$id/revoke');
+  }
+
+  Future<Map> redeem(String token, {required bool accept}) async =>
+      await _request('POST', accept ? 'reader/accept' : 'reader/preview', {
+            'token': token,
+          })
+          as Map;
+
+  Future<List<Map>> sharedChats() async =>
+      (await _request('GET', 'reader/chats') as List).cast<Map>();
+
+  Future<Map> sharedChat(String id) async =>
+      await _request('GET', 'reader/chats/$id') as Map;
+
+  Future<String> sharedLink(String chat, String id) async =>
+      (await _request('GET', 'reader/chats/$chat/videos/$id/play'))['url']
+          as String;
 
   Future<String> playback(String id) async {
     final data = await _request('GET', 'videos/$id/play');

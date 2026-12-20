@@ -67,6 +67,7 @@ class S3Player extends StatefulWidget {
   const S3Player({
     super.key,
     this.requestLink,
+    this.readOnly = false,
     this.study,
     this.learning,
     this.localFile,
@@ -79,6 +80,7 @@ class S3Player extends StatefulWidget {
     this.onSettings,
     this.title = 'Тестовая запись',
   });
+  final bool readOnly;
   final LearningPlan? learning;
   final File? localFile;
   final StudySync? study;
@@ -152,7 +154,7 @@ class _S3PlayerState extends State<S3Player>
   }
 
   void _reloadTimeline() {
-    if (widget.videoId == null) return;
+    if (widget.videoId == null || widget.readOnly) return;
     _timeline = RecordTimeline(
       annotations(_prefs!, widget.videoId!),
       _player!.value.duration.inMilliseconds,
@@ -248,7 +250,7 @@ class _S3PlayerState extends State<S3Player>
       if (request != null && _key != null && key != _key) {
         throw StateError('Unexpected video');
       }
-      _prefs ??= await SharedPreferences.getInstance();
+      if (!widget.readOnly) _prefs ??= await SharedPreferences.getInstance();
       if (!mounted) return;
       final player = _player = local == null
           ? VideoPlayerController.networkUrl(uri!)
@@ -264,7 +266,7 @@ class _S3PlayerState extends State<S3Player>
       if (_key != key) {
         _key = key;
         _position = resumePoint(
-          widget.study?.position ?? _prefs!.getInt(key),
+          widget.study?.position ?? _prefs?.getInt(key),
           player.value.duration,
         );
         _lastMs = _position.inMilliseconds;
@@ -371,7 +373,7 @@ class _S3PlayerState extends State<S3Player>
   }
 
   Future<void> _save({required bool force}) async {
-    if (_key == null || _loading || _editing) return;
+    if (widget.readOnly || _key == null || _loading || _editing) return;
     final ms = _position.inMilliseconds;
     final delta = (ms - _lastMs).abs();
     if (delta == 0 || !force && delta < 2000) return;
@@ -705,6 +707,7 @@ class _S3PlayerState extends State<S3Player>
         player != null &&
         _error == null &&
         !_loading &&
+        !widget.readOnly &&
         (docked ||
             MediaQuery.orientationOf(context) == Orientation.portrait ||
             _editing)) {
@@ -724,7 +727,10 @@ class _S3PlayerState extends State<S3Player>
                 Positioned(
                   left: 8,
                   top: 8,
-                  child: BackButton(color: Colors.white),
+                  child: BackButton(
+                    color: Colors.white,
+                    onPressed: widget.onClose,
+                  ),
                 ),
             ],
           ),
@@ -1030,7 +1036,9 @@ class _S3PlayerState extends State<S3Player>
                                 color: Colors.white,
                               ),
                             ),
-                          if (_fullscreen && widget.videoId != null)
+                          if (_fullscreen &&
+                              widget.videoId != null &&
+                              !widget.readOnly)
                             IconButton(
                               tooltip: 'Поделиться записью',
                               onPressed: () => _share(null),

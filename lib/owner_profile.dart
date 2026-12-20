@@ -10,7 +10,8 @@ String? profileName(String? value) {
 }
 
 class OwnerAccount {
-  OwnerAccount._(this.id, this.login, this.displayName);
+  OwnerAccount._(this.id, this.login, this.displayName, this.invitations);
+  final bool invitations;
   final String id;
   final String login;
   final String? displayName;
@@ -31,6 +32,7 @@ class OwnerAccount {
       id,
       login,
       profileName(raw['displayName'] as String?),
+      raw['invitations'] == true,
     );
   }
 }

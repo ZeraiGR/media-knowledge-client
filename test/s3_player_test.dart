@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:media_knowledge/library.dart';
+import 'package:media_knowledge/invitations.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -296,6 +297,93 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     },
   );
+
+  testWidgets('A revoked chat removes the active reader player', (
+    tester,
+  ) async {
+    const server = 'https://demo.tail.ts.net';
+    final chat = 'a' * 32;
+    final id = 'b' * 32;
+    final url =
+        'https://storage.yandexcloud.net/example/videos/$id.mp4?X-Amz-Signature=${'b' * 64}';
+    var allowed = true;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('reader.lastServer', server);
+    final client = MockClient((request) async {
+      final path = request.url.path;
+      const base = '/api/v1/reader/chats';
+      if (path == base) {
+        return http.Response(
+          jsonEncode(
+            allowed
+                ? [
+                    {'chatId': chat, 'title': 'Class'},
+                  ]
+                : [],
+          ),
+          200,
+        );
+      }
+      if (path == '$base/$chat') {
+        return http.Response(
+          jsonEncode({
+            'title': 'Class',
+            'videos': [
+              {'id': id, 'title': 'Lesson', 'description': '', 'format': 'mp4'},
+            ],
+            'posts': [],
+          }),
+          200,
+        );
+      }
+      if (path == '$base/$chat/videos/$id/play') {
+        return http.Response(jsonEncode({'url': url}), 200);
+      }
+      return http.Response('', 403);
+    });
+    await tester.pumpWidget(MaterialApp(home: ReaderAccess(client, prefs)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Class'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Lesson'));
+    await tester.pumpAndSettle();
+    expect(player.playing, isTrue);
+    expect(find.byType(S3Player), findsOneWidget);
+    allowed = false;
+    await tester.pump(const Duration(seconds: 16));
+    await tester.pumpAndSettle();
+    expect(find.byType(S3Player), findsNothing);
+    expect(find.text('Доступ к чату закрыт.'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('Reader playback ignores and preserves the owner position', (
+    tester,
+  ) async {
+    final id = 'a' * 32;
+    final key = 'video.positionMs.$id.mp4';
+    SharedPreferences.setMockInitialValues({key: 89000});
+    final url =
+        'https://storage.yandexcloud.net/example/videos/$id.mp4?X-Amz-Signature=${'b' * 64}';
+    await tester.pumpWidget(
+      MaterialApp(
+        home: S3Player(
+          readOnly: true,
+          videoId: id,
+          requestLink: () async => url,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(player.position, Duration.zero);
+    expect(player.playing, isTrue);
+    expect(find.byTooltip('Добавить'), findsNothing);
+    player.position = const Duration(seconds: 8);
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpAndSettle();
+    expect((await SharedPreferences.getInstance()).getInt(key), 89000);
+  });
 
   testWidgets(
     'A downloaded recording opens without a signed URL and resumes at its original position',
