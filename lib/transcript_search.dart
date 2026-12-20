@@ -27,8 +27,8 @@ final _spaces = RegExp(r'\s+');
 String normalizedPhrase(String text) =>
     text.toLowerCase().replaceAll('ё', 'е').replaceAll(_spaces, ' ').trim();
 
-// Decode local captions only for the open chat. Never include a result
-// merely because an old subtitle file is still present on the device.
+// Limit results to the current catalog and caller's visible chats, even if
+// captions from a removed recording are still present on the device.
 class TranscriptSearch {
   TranscriptSearch({this.source});
   final Iterable<({int ms, String text})> Function(String id)? source;
@@ -39,6 +39,13 @@ class TranscriptSearch {
     Iterable<VideoEntry> videos,
     String chatId,
     String input,
+  ) => findInChats(prefs, videos, {chatId}, input);
+
+  List<TranscriptHit> findInChats(
+    SharedPreferences prefs,
+    Iterable<VideoEntry> videos,
+    Set<String> chatIds,
+    String input,
   ) {
     final query = normalizedPhrase(input);
     if (query.isEmpty) {
@@ -46,7 +53,7 @@ class TranscriptSearch {
       return const [];
     }
     final entries = videos
-        .where((v) => v.chatId == chatId && !v.isPost)
+        .where((v) => chatIds.contains(v.chatId) && !v.isPost)
         .toList();
     final ids = entries.map((v) => v.id).toSet();
     _index.removeWhere((id, _) => !ids.contains(id));
