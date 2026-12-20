@@ -250,7 +250,15 @@ class SessionClip {
 }
 
 class CollectionPlayer extends StatefulWidget {
-  const CollectionPlayer({super.key, required this.title, required this.items});
+  const CollectionPlayer({
+    super.key,
+    required this.title,
+    required this.items,
+    this.startIndex = 0,
+    this.onStep,
+  });
+  final int startIndex;
+  final ValueChanged<String>? onStep;
   final String title;
   final List<SessionClip> items;
   @override
@@ -258,7 +266,7 @@ class CollectionPlayer extends StatefulWidget {
 }
 
 class _CollectionPlayerState extends State<CollectionPlayer> {
-  int index = 0;
+  late int index = widget.startIndex;
   int generation = 0;
   bool finished = false;
   void select(int next) {
@@ -279,6 +287,7 @@ class _CollectionPlayerState extends State<CollectionPlayer> {
       select(index + 1);
     } else {
       setState(() => finished = true);
+      widget.onStep?.call('');
     }
   }
 
@@ -294,6 +303,11 @@ class _CollectionPlayerState extends State<CollectionPlayer> {
       clip.localFile,
       key: ValueKey(generation),
       onFinished: () => advance(request),
+      onStarted: () {
+        if (mounted && request == generation) {
+          widget.onStep?.call(clip.key);
+        }
+      },
       navigation: SafeArea(
         top: false,
         child: Material(
@@ -365,9 +379,11 @@ class _SharedPlayer extends StatefulWidget {
     this.localFile, {
     super.key,
     this.onFinished,
+    this.onStarted,
     this.navigation,
   });
   final VoidCallback? onFinished;
+  final VoidCallback? onStarted;
   final Widget? navigation;
   final File? localFile;
   final String format;
@@ -425,7 +441,10 @@ class _SharedPlayerState extends State<_SharedPlayer> with RouteAware {
       if (!mounted) return;
       p.addListener(checkEnd);
       setState(() => ready = true);
-      if (ModalRoute.isCurrentOf(context) == true) await p.play();
+      if (ModalRoute.isCurrentOf(context) == true) {
+        await p.play();
+        if (mounted) widget.onStarted?.call();
+      }
     } catch (_) {
       if (mounted) setState(() => failed = true);
     }

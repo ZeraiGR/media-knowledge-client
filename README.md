@@ -415,3 +415,10 @@ uses a downloaded recording if available or requests a fresh playback URL.
 The previous and next buttons jump to clip starts. Source failures offer
 a retry. The session stops at the last boundary. Selecting a single row
 still plays only that excerpt.
+
+## Resume practice (client 0.1.28, API 0.1.14)
+
+The active step is synced when a clip starts. «Продолжить» reopens that
+clip at its beginning, even after reordering on another device. Completing
+the last step or removing the active reference clears the bookmark. A copy
+starts from the first clip. Recording playback position is independent.

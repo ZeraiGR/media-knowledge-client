@@ -167,6 +167,30 @@ void main() {
     },
   );
 
+  testWidgets(
+    'Resume starts from the saved clip and completion clears that step',
+    (t) async {
+      final events = <String>[];
+      await t.pumpWidget(
+        MaterialApp(
+          home: CollectionPlayer(
+            title: 'Занятие',
+            items: [localClip('A', 3000, 6000), localClip('B', 8000, 16000)],
+            startIndex: 1,
+            onStep: events.add,
+          ),
+        ),
+      );
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 200));
+      expect(player.position.inMilliseconds, 8000);
+      expect(events, ['B']);
+      await reach(t, 16200);
+      expect(events, ['B', '']);
+      await t.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   for (final global in [false, true]) {
     testWidgets(
       global

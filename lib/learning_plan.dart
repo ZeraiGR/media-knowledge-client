@@ -11,11 +11,17 @@ typedef PlanRows = Map<String, Map<String, dynamic>>;
 PlanRows _rows(Map? rows) => (rows ?? {}).cast<String, Map<String, dynamic>>();
 
 class ClipCollection {
-  const ClipCollection(this.id, this.name, this.ids);
+  const ClipCollection(this.id, this.name, this.ids, [this.resume = '']);
+  final String resume;
   final String id;
   final String name;
   final List<String> ids;
-  Map<String, Object> toJson() => {'id': id, 'name': name, 'clips': ids};
+  Map<String, Object> toJson() => {
+    'id': id,
+    'name': name,
+    'clips': ids,
+    'resume': resume,
+  };
 
   static Map<String, ClipCollection> read(List? rows) => {
     for (final row in rows ?? [])
@@ -23,6 +29,7 @@ class ClipCollection {
         row['id'],
         row['name'],
         List<String>.from(row['clips']),
+        row['resume'] ?? '',
       ),
   };
 
@@ -51,12 +58,17 @@ class ClipCollection {
           ? {...there.ids, ...here.ids}
           : {...here.ids, ...there.ids};
       final original = old.ids.toSet();
+      final step = there.resume == old.resume ? here.resume : there.resume;
       result[id] = ClipCollection(
         id,
         there.name == old.name ? here.name : there.name,
         combined
             .where((key) => !original.contains(key) || kept.contains(key))
             .toList(),
+        combined.contains(step) &&
+                (!original.contains(step) || kept.contains(step))
+            ? step
+            : '',
       );
     }
     return result;
@@ -83,6 +95,7 @@ class _Progress {
       collections.values.every(
         (c) =>
             other.collections[c.id]?.name == c.name &&
+            other.collections[c.id]?.resume == c.resume &&
             listEquals(c.ids, other.collections[c.id]?.ids),
       ) &&
       listEquals(queue, other.queue) &&
@@ -214,7 +227,7 @@ class LearningPlan extends ChangeNotifier {
         c.name == name.trim()) {
       return;
     }
-    _store(ClipCollection(id, name.trim(), c.ids));
+    _store(ClipCollection(id, name.trim(), c.ids, c.resume));
   }
 
   String? copyCollection(String id, String name) {
@@ -232,14 +245,21 @@ class LearningPlan extends ChangeNotifier {
     final c = collections[id];
     if (c == null || c.ids.contains(key)) return false;
     clips[key] = clip;
-    _store(ClipCollection(id, c.name, [...c.ids, key]));
+    _store(ClipCollection(id, c.name, [...c.ids, key], c.resume));
     return true;
   }
 
   void removeClip(String id, String key) {
     final c = collections[id];
     if (c == null || !c.ids.contains(key)) return;
-    _store(ClipCollection(id, c.name, [...c.ids]..remove(key)));
+    _store(
+      ClipCollection(
+        id,
+        c.name,
+        [...c.ids]..remove(key),
+        key == c.resume ? '' : c.resume,
+      ),
+    );
   }
 
   void moveClip(String id, String key, int to) {
@@ -249,7 +269,18 @@ class LearningPlan extends ChangeNotifier {
     }
     final next = [...c.ids]..remove(key);
     next.insert(to, key);
-    _store(ClipCollection(id, c.name, next));
+    _store(ClipCollection(id, c.name, next, c.resume));
+  }
+
+  void saveStep(String id, String key) {
+    final c = collections[id];
+    if (_closed ||
+        c == null ||
+        key == c.resume ||
+        (key.isNotEmpty && !c.ids.contains(key))) {
+      return;
+    }
+    _store(ClipCollection(id, c.name, c.ids, key));
   }
 
   void _store(ClipCollection c) =>

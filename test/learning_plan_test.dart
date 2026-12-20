@@ -310,6 +310,31 @@ void main() {
     expect(server.data['clips'], contains('video:part'));
     await t.pumpWidget(const SizedBox.shrink());
   });
+  test(
+    'Active clip follows reorder, resumes on another device and clears on removal',
+    () async {
+      final a = await device();
+      final clip = a.clips['video:part']!;
+      final id = a.createCollection('Серия', 'video:part', clip);
+      a.addClip(id, 'audio:beat', clip);
+      await a.refresh();
+      final b = await device();
+      a.saveStep(id, 'audio:beat');
+      await a.refresh();
+      b.moveClip(id, 'audio:beat', 0);
+      await b.refresh();
+      expect(b.collections[id]!.resume, 'audio:beat');
+      expect(b.collections[id]!.ids.first, 'audio:beat');
+      final restored = LearningPlan(b.api, b.prefs);
+      expect(restored.collections[id]!.resume, 'audio:beat');
+      b.removeClip(id, 'audio:beat');
+      await b.refresh();
+      await a.refresh();
+      expect(a.collections[id]!.resume, isEmpty);
+      a.saveStep(id, 'audio:beat');
+      expect(a.pending, isFalse);
+    },
+  );
   test('An edit while the first write is in flight is preserved', () async {
     final plan = await device();
     server.gate = Completer<void>();

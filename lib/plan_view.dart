@@ -226,9 +226,23 @@ class _PlanView extends StatelessWidget {
           ),
   ];
   Widget sessionButton(BuildContext context, ClipCollection c) {
-    final available = c.ids
-        .where((id) => entries.containsKey(id) && model.clips.containsKey(id))
-        .length;
+    final items = sessionItems(c);
+    final available = items.length;
+    final resume = items.indexWhere((item) => item.key == c.resume);
+    void start(int at) {
+      if (items.isEmpty) return;
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => CollectionPlayer(
+            title: c.name,
+            items: items,
+            startIndex: at,
+            onStep: (key) => model.saveStep(c.id, key),
+          ),
+        ),
+      );
+    }
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -241,20 +255,20 @@ class _PlanView extends StatelessWidget {
           ),
         FilledButton.icon(
           icon: const Icon(LucideIcons.play, size: 16),
-          label: const Text('Начать занятие'),
+          label: Text(
+            resume < 0
+                ? 'Начать занятие'
+                : 'Продолжить · ${resume + 1} из $available',
+          ),
           onPressed: available == 0
               ? null
-              : () {
-                  final items = sessionItems(c);
-                  if (items.isEmpty) return;
-                  Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) =>
-                          CollectionPlayer(title: c.name, items: items),
-                    ),
-                  );
-                },
+              : () => start(resume < 0 ? 0 : resume),
         ),
+        if (resume > 0)
+          TextButton(
+            onPressed: () => start(0),
+            child: const Text('Начать сначала'),
+          ),
       ],
     );
   }
