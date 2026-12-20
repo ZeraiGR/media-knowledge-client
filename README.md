@@ -66,6 +66,19 @@ The player resumes at the saved position and waits for Play. The client
 can request a fresh URL for the same video on a
 stream error. Video compatibility depends on device codecs. Keep the original.
 
+## Search across chats (client 0.1.23)
+
+On Android use “Поиск чатов и реплик” above the chat list. On macOS or
+Windows use the magnifier above the chat list, Cmd+Shift+F or Ctrl+Shift+F.
+The owner sees matching chat names and transcript cues from all their chat
+folders. Results show the chat, recording and timestamp. Select a cue to
+play it and close the player to return to the same query. The existing
+in-chat search stays scoped to one chat.
+
+Search runs on locally available cues. Posts, unfiled recordings and
+recordings outside the current chat catalog are excluded. API 0.1.12
+continues to sync transcripts. No new server deployment is needed.
+
 ## Private transcript sync (client 0.1.22)
 
 Use API 0.1.12 or later and the same owner account on both devices. Open

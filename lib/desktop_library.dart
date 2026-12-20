@@ -32,7 +32,16 @@ class _DesktopLibrary extends StatelessWidget {
           : {
               shortcut(LogicalKeyboardKey.keyN): library.edit,
               shortcut(LogicalKeyboardKey.keyR): library.load,
-              if (chat != null && !library.showingUnfiled && !library.plan)
+              SingleActivator(
+                LogicalKeyboardKey.keyF,
+                control: windows,
+                meta: !windows,
+                shift: true,
+              ): library.openLibrarySearch,
+              if (chat != null &&
+                  !library.showingUnfiled &&
+                  !library.plan &&
+                  !library.searchingAll)
                 shortcut(LogicalKeyboardKey.keyO): library.add,
               if (chat != null || library.plan)
                 shortcut(LogicalKeyboardKey.keyF): () {
@@ -48,6 +57,8 @@ class _DesktopLibrary extends StatelessWidget {
                   library.closePlayer();
                 } else if (library.settings) {
                   library.toggleSettings();
+                } else if (library.searchingAll) {
+                  library.navigate(chat: chat);
                 } else if (library.plan) {
                   library.backFromPlan();
                 } else {
@@ -109,7 +120,9 @@ class _DesktopLibrary extends StatelessWidget {
                                     icon: const Icon(LucideIcons.download),
                                     label: const Text('Скачанные'),
                                   ),
-                                if (library.plan)
+                                if (library.searchingAll)
+                                  Expanded(child: library.rooms())
+                                else if (library.plan)
                                   Expanded(child: _PlanView(library))
                                 else if (chat != null)
                                   Expanded(
@@ -311,6 +324,11 @@ class _DesktopLibrary extends StatelessWidget {
                 ),
               ),
               IconButton(
+                tooltip: 'Поиск по всем чатам',
+                onPressed: library.openLibrarySearch,
+                icon: const Icon(LucideIcons.search, size: 18),
+              ),
+              IconButton(
                 tooltip: 'Новый чат  ${modifier}N',
                 onPressed: library.edit,
                 icon: const Icon(LucideIcons.plus, size: 18),
@@ -330,7 +348,10 @@ class _DesktopLibrary extends StatelessWidget {
               final last = library.videos
                   .where((e) => e.chatId == chat.id)
                   .firstOrNull;
-              final current = library.selected?.id == chat.id && !library.plan;
+              final current =
+                  library.selected?.id == chat.id &&
+                  !library.plan &&
+                  !library.searchingAll;
               return ReorderableDragStartListener(
                 key: ValueKey(chat.id),
                 index: index,

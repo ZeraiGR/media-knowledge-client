@@ -85,114 +85,176 @@ void main() {
     SharedPreferences.setMockInitialValues({});
   });
 
-  testWidgets(
-    'A chat subtitle hit opens the exact cue before the saved position',
-    (tester) async {
-      final mobile = defaultTargetPlatform == TargetPlatform.android;
-      tester.view.physicalSize = mobile
-          ? const Size(390, 844)
-          : const Size(1440, 910);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
-      final id = 'c' * 32;
-      final url =
-          'https://storage.yandexcloud.net/example/videos/$id.mp4?X-Amz-Signature=${'b' * 64}';
-      SharedPreferences.setMockInitialValues({
-        'workspace.account.https://example.org': jsonEncode({
-          'role': 'owner',
-          'login': 'owner@example.org',
-          'id': '00000000-0000-0000-0000-000000000001',
-        }),
-        'video.transcript.$id': [
-          jsonEncode({'ms': 12450, 'name': 'Жёсткий свет'}),
-        ],
-        'video.transcript.other': [
-          jsonEncode({'ms': 2, 'name': 'Жёсткий свет из другого чата'}),
-        ],
-      });
-      var revision = 1;
-      final prefs = await SharedPreferences.getInstance();
-      http.Response json(Object v) =>
-          http.Response.bytes(utf8.encode(jsonEncode(v)), 200);
-      final client = MockClient((req) async {
-        if (req.url.path.endsWith('/chats')) {
-          return json([
-            {'id': 'one', 'title': 'Курс фотографии', 'folder': 'Обучение'},
-          ]);
-        }
-        if (req.url.path.endsWith('/videos')) {
-          return json([
-            {
-              'id': id,
-              'chatId': 'one',
-              'title': 'Введение',
-              'bytes': 120,
-              'transcriptVersion': revision,
-            },
-            {'id': 'other', 'chatId': 'two', 'title': 'Другой', 'bytes': 100},
-          ]);
-        }
-        if (req.url.path.endsWith('/transcript')) {
-          if (req.method == 'POST') return json({'version': 1});
-          return json({
-            'version': revision,
-            'items': [
-              {'ms': 12450, 'name': 'Жёсткий свет сбоку'},
-            ],
-          });
-        }
-        if (req.url.path.endsWith('/position')) {
-          return json({'version': 2, 'ms': 89000, 'op': 'a' * 32});
-        }
-        if (req.url.path.endsWith('/annotations')) {
-          return json({'version': 0, 'items': []});
-        }
-        if (req.url.path.endsWith('/play')) return json({'url': url});
-        return http.Response('', 404);
-      });
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: mediaTheme(Brightness.light),
-          home: VideoLibrary(
-            origin: Uri.parse('https://example.org'),
-            client: client,
-            prefs: prefs,
-            onConnect: () {},
-            onAbout: () {},
-            toggleTheme: () {},
-            updateAvailable: false,
+  for (final global in [false, true]) {
+    testWidgets(
+      global
+          ? 'Search across folders opens the exact cue and returns to updated results'
+          : 'A chat subtitle hit opens the exact cue before the saved position',
+      (tester) async {
+        final mobile = defaultTargetPlatform == TargetPlatform.android;
+        tester.view.physicalSize = mobile
+            ? const Size(390, 844)
+            : const Size(1440, 910);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final id = 'c' * 32;
+        final otherId = 'd' * 32;
+        final url =
+            'https://storage.yandexcloud.net/example/videos/$id.mp4?X-Amz-Signature=${'b' * 64}';
+        SharedPreferences.setMockInitialValues({
+          'workspace.account.https://example.org': jsonEncode({
+            'role': 'owner',
+            'login': 'owner@example.org',
+            'id': '00000000-0000-0000-0000-000000000001',
+          }),
+          'video.transcript.$id': [
+            jsonEncode({'ms': 12450, 'name': 'Жёсткий свет'}),
+          ],
+          'video.transcript.$otherId': [
+            jsonEncode({'ms': 35600, 'name': 'Жёсткий свет из другого чата'}),
+          ],
+        });
+        var revision = 1;
+        final prefs = await SharedPreferences.getInstance();
+        http.Response json(Object v) =>
+            http.Response.bytes(utf8.encode(jsonEncode(v)), 200);
+        final client = MockClient((req) async {
+          if (req.url.path.endsWith('/chats')) {
+            return json([
+              {'id': 'one', 'title': 'Курс фотографии', 'folder': 'Обучение'},
+              {'id': 'two', 'title': 'Практика', 'folder': 'Работа'},
+            ]);
+          }
+          if (req.url.path.endsWith('/videos')) {
+            return json([
+              {
+                'id': id,
+                'chatId': 'one',
+                'title': 'Введение',
+                'bytes': 120,
+                'transcriptVersion': revision,
+              },
+              {'id': otherId, 'chatId': 'two', 'title': 'Другой', 'bytes': 100},
+            ]);
+          }
+          if (req.url.path.endsWith('/transcript')) {
+            if (req.method == 'POST') return json({'version': 1});
+            return json({
+              'version': revision,
+              'items': [
+                {'ms': 12450, 'name': 'Жёсткий свет сбоку'},
+              ],
+            });
+          }
+          if (req.url.path.endsWith('/position')) {
+            return json({'version': 2, 'ms': 89000, 'op': 'a' * 32});
+          }
+          if (req.url.path.endsWith('/annotations')) {
+            return json({'version': 0, 'items': []});
+          }
+          if (req.url.path.endsWith('/play')) {
+            return json({
+              'url': req.url.path.contains(otherId)
+                  ? url.replaceFirst(id, otherId)
+                  : url,
+            });
+          }
+          return http.Response('', 404);
+        });
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: mediaTheme(Brightness.light),
+            home: VideoLibrary(
+              origin: Uri.parse('https://example.org'),
+              client: client,
+              prefs: prefs,
+              onConnect: () {},
+              onAbout: () {},
+              toggleTheme: () {},
+              updateAvailable: false,
+            ),
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      if (mobile) {
-        await tester.tap(find.text('Курс фотографии').first);
+        );
         await tester.pumpAndSettle();
-      }
-      await tester.enterText(find.byType(TextField).last, '  ЖЕСТКИЙ  свет ');
-      await tester.pumpAndSettle();
-      expect(find.text('Жёсткий свет из другого чата'), findsNothing);
-      expect(find.textContaining('Транскрипция · Введение'), findsOneWidget);
-      expect(find.text('Жёсткий свет'), findsOneWidget);
-      // A correction on another device should update the open search in place.
-      revision++;
-      await tester.pump(const Duration(seconds: 8));
-      await tester.pumpAndSettle();
-      expect(find.text('Жёсткий свет'), findsNothing);
-      await tester.tap(find.text('Жёсткий свет сбоку'));
-      await tester.pumpAndSettle();
-      expect(player.position, const Duration(milliseconds: 12450));
-      expect(player.playing, isTrue);
-      await tester.pumpWidget(const SizedBox());
-      await tester.pumpAndSettle();
-    },
-    variant: const TargetPlatformVariant({
-      TargetPlatform.android,
-      TargetPlatform.macOS,
-      TargetPlatform.windows,
-    }),
-  );
-
+        if (global && !mobile) {
+          if (defaultTargetPlatform == TargetPlatform.windows) {
+            await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+            await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+            await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+            await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+            await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+          } else {
+            await tester.tap(find.byTooltip('Поиск по всем чатам'));
+          }
+          await tester.pumpAndSettle();
+          expect(
+            tester
+                .widget<TextField>(find.byType(TextField))
+                .focusNode!
+                .hasFocus,
+            isTrue,
+          );
+        }
+        if (mobile && !global) {
+          await tester.tap(find.text('Курс фотографии').first);
+          await tester.pumpAndSettle();
+        }
+        await tester.enterText(find.byType(TextField).last, '  ЖЕСТКИЙ  свет ');
+        await tester.pumpAndSettle();
+        expect(
+          find.text('Жёсткий свет из другого чата'),
+          global ? findsOneWidget : findsNothing,
+        );
+        expect(
+          find.textContaining(
+            global
+                ? 'Курс фотографии · Введение · 0:12,45'
+                : 'Транскрипция · Введение',
+          ),
+          findsOneWidget,
+        );
+        if (global) {
+          expect(find.text('Практика · Другой · 0:35,6'), findsOneWidget);
+        }
+        expect(find.text('Жёсткий свет'), findsOneWidget);
+        // A correction on another device should update the open search in place.
+        revision++;
+        await tester.pump(const Duration(seconds: 8));
+        await tester.pumpAndSettle();
+        expect(find.text('Жёсткий свет'), findsNothing);
+        await tester.tap(find.text('Жёсткий свет сбоку'));
+        await tester.pumpAndSettle();
+        expect(player.position, const Duration(milliseconds: 12450));
+        expect(player.playing, isTrue);
+        if (global) {
+          await tester.tap(find.byTooltip('Закрыть').first);
+          await tester.pumpAndSettle();
+          expect(find.byType(S3Player), findsNothing);
+          expect(find.text('Жёсткий свет сбоку'), findsOneWidget);
+          expect(find.text('Практика · Другой · 0:35,6'), findsOneWidget);
+          await tester.tap(find.text('Жёсткий свет из другого чата'));
+          await tester.pumpAndSettle();
+          expect(
+            tester.widget<S3Player>(find.byType(S3Player)).videoId,
+            otherId,
+          );
+          expect(player.position, const Duration(milliseconds: 35600));
+          await tester.tap(find.byTooltip('Закрыть').first);
+          await tester.pumpAndSettle();
+          await tester.tap(find.byTooltip('Очистить поиск'));
+          await tester.pumpAndSettle();
+          expect(find.text('Жёсткий свет сбоку'), findsNothing);
+        }
+        await tester.pumpWidget(const SizedBox());
+        await tester.pumpAndSettle();
+      },
+      variant: const TargetPlatformVariant({
+        TargetPlatform.android,
+        TargetPlatform.macOS,
+        TargetPlatform.windows,
+      }),
+    );
+  }
   testWidgets(
     'desktop keeps a single player across drag, keyboard and window changes',
     (tester) async {

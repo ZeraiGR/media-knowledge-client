@@ -164,6 +164,19 @@ class _VideoLibraryState extends State<VideoLibrary>
 
   bool fullscreen = false;
   bool plan = false;
+  bool searchingAll = false;
+
+  void openLibrarySearch() {
+    setState(() {
+      if (!searchingAll) search.clear();
+      searchingAll = true;
+      plan = false;
+      settings = false;
+      watching = null;
+    });
+    searchFocus.requestFocus();
+  }
+
   late final learning = LearningPlan(api, prefs);
   bool managingFolders = false;
   bool settings = false, loading = true;
@@ -481,6 +494,8 @@ class _VideoLibraryState extends State<VideoLibrary>
     search.clear();
     watching = null;
     plan = false;
+    searchingAll = false;
+    if (chat != null && chat.id != unfiled.id) folder = chat.folder;
     selected = chat;
     settings = preferences;
     managingFolders = false;
@@ -1319,7 +1334,7 @@ class _VideoLibraryState extends State<VideoLibrary>
             ? 'Найти материал или чат'
             : inRoom
             ? (showingUnfiled ? 'Поиск материалов' : 'Найти в этой теме…')
-            : 'Поиск чатов',
+            : 'Поиск чатов и реплик',
         hintStyle: TextStyle(color: colors.onSurface.withValues(alpha: .42)),
         suffixIconConstraints: const BoxConstraints(maxHeight: 34),
         suffixIcon: search.text.isEmpty
@@ -1413,81 +1428,106 @@ class _VideoLibraryState extends State<VideoLibrary>
   Widget rooms() {
     final colors = Theme.of(context).colorScheme;
     final query = search.text.toLowerCase().trim();
-    final visible = visibleChats(query);
+    final visible = desktop && query.isEmpty ? <Chat>[] : visibleChats(query);
+    final titles = {for (final chat in userChats) chat.id: chat.title};
+    final hits = transcriptSearch.findInChats(
+      prefs,
+      videos,
+      titles.keys.toSet(),
+      query,
+    );
+    final count = visible.length + hits.length;
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-          child: searchField(false),
+          padding: desktop
+              ? const EdgeInsets.all(16)
+              : const EdgeInsets.fromLTRB(12, 8, 12, 0),
+          child: desktop
+              ? Row(
+                  children: [
+                    IconButton(
+                      tooltip: 'Закрыть поиск',
+                      onPressed: () => navigate(chat: selected),
+                      icon: const Icon(LucideIcons.arrowLeft, size: 18),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(child: searchField(false)),
+                  ],
+                )
+              : searchField(false),
         ),
-        if ((error != null || loading) && downloads.copies.isNotEmpty)
+        if (!desktop &&
+            (error != null || loading) &&
+            downloads.copies.isNotEmpty)
           TextButton.icon(
             onPressed: showDownloads,
             icon: const Icon(LucideIcons.download),
             label: const Text('Скачанные'),
           ),
-        Row(
-          children: [
-            Expanded(
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                child: Row(
-                  children: [
-                    TextButton.icon(
-                      onPressed: openPlan,
-                      icon: const Icon(LucideIcons.listOrdered, size: 16),
-                      label: const Text('Мой план'),
-                    ),
-                    for (final f in folders)
-                      InkWell(
-                        onTap: () => setState(() {
-                          folder = f;
-                          search.clear();
-                        }),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 12),
-                          child: Container(
-                            alignment: Alignment.center,
-                            constraints: const BoxConstraints(minHeight: 42),
-                            decoration: BoxDecoration(
-                              border: Border(
-                                bottom: BorderSide(
-                                  width: 3,
-                                  color: f == folder
-                                      ? colors.onSurface
-                                      : Colors.transparent,
+        if (!desktop)
+          Row(
+            children: [
+              Expanded(
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  child: Row(
+                    children: [
+                      TextButton.icon(
+                        onPressed: openPlan,
+                        icon: const Icon(LucideIcons.listOrdered, size: 16),
+                        label: const Text('Мой план'),
+                      ),
+                      for (final f in folders)
+                        InkWell(
+                          onTap: () => setState(() {
+                            folder = f;
+                            search.clear();
+                          }),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                            child: Container(
+                              alignment: Alignment.center,
+                              constraints: const BoxConstraints(minHeight: 42),
+                              decoration: BoxDecoration(
+                                border: Border(
+                                  bottom: BorderSide(
+                                    width: 3,
+                                    color: f == folder
+                                        ? colors.onSurface
+                                        : Colors.transparent,
+                                  ),
                                 ),
                               ),
-                            ),
-                            child: Text(
-                              f,
-                              style: TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w600,
-                                color: f == folder
-                                    ? colors.onSurface
-                                    : colors.onSurfaceVariant,
+                              child: Text(
+                                f,
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w600,
+                                  color: f == folder
+                                      ? colors.onSurface
+                                      : colors.onSurfaceVariant,
+                                ),
                               ),
                             ),
                           ),
                         ),
-                      ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
-            ),
-            IconButton(
-              tooltip: 'Создать папку',
-              onPressed: createFolder,
-              icon: const Icon(LucideIcons.plus, size: 20),
-              constraints: const BoxConstraints(minWidth: 52, minHeight: 42),
-              style: IconButton.styleFrom(
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              IconButton(
+                tooltip: 'Создать папку',
+                onPressed: createFolder,
+                icon: const Icon(LucideIcons.plus, size: 20),
+                constraints: const BoxConstraints(minWidth: 52, minHeight: 42),
+                style: IconButton.styleFrom(
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
               ),
-            ),
-          ],
-        ),
+            ],
+          ),
         const Divider(),
         Expanded(
           child: RefreshIndicator(
@@ -1496,18 +1536,30 @@ class _VideoLibraryState extends State<VideoLibrary>
               child: ListView.builder(
                 physics: const AlwaysScrollableScrollPhysics(),
                 padding: const EdgeInsets.only(top: 3),
-                itemCount: visible.isEmpty ? 1 : visible.length,
+                itemCount: count == 0 ? 1 : count,
                 itemBuilder: (_, index) {
-                  if (visible.isEmpty) {
+                  if (count == 0) {
                     return Padding(
                       padding: const EdgeInsets.all(24),
                       child: Text(
                         loading || error != null
                             ? ''
                             : query.isEmpty
-                            ? 'В этой папке пока нет чатов'
-                            : 'Чаты не найдены',
+                            ? desktop
+                                  ? 'Введите название чата или фразу из записи'
+                                  : 'В этой папке пока нет чатов'
+                            : 'Чаты и реплики не найдены',
                         textAlign: TextAlign.center,
+                      ),
+                    );
+                  }
+                  if (index >= visible.length) {
+                    final hit = hits[index - visible.length];
+                    return Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                      child: transcriptCard(
+                        hit,
+                        chatTitle: titles[hit.entry.chatId],
                       ),
                     );
                   }
@@ -1766,7 +1818,7 @@ class _VideoLibraryState extends State<VideoLibrary>
     if (mounted) setState(() {});
   }
 
-  Widget transcriptCard(TranscriptHit hit) {
+  Widget transcriptCard(TranscriptHit hit, {String? chatTitle}) {
     final colors = Theme.of(context).colorScheme;
     return Material(
       color: colors.surface,
@@ -1786,7 +1838,7 @@ class _VideoLibraryState extends State<VideoLibrary>
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
-                'Транскрипция · ${hit.entry.title} · ${clipTime(hit.ms)}',
+                '${chatTitle ?? 'Транскрипция'} · ${hit.entry.title} · ${clipTime(hit.ms)}',
                 style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12),
               ),
               const SizedBox(height: 6),
