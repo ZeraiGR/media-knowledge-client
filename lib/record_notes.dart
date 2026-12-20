@@ -8,6 +8,7 @@ import 'design.dart';
 import 'fragment_editor.dart';
 import 'record_timeline.dart';
 import 'record_tabs.dart';
+import 'transcript_search.dart';
 import 'learning_plan.dart';
 
 class RecordNotes extends StatefulWidget {
@@ -28,6 +29,7 @@ class RecordNotes extends StatefulWidget {
     this.onEdit,
     this.saveNotes,
     this.readerNotes,
+    this.onTranscriptChanged,
     this.learning,
   });
   final Future<void> Function(List<Annotation>)? saveNotes;
@@ -38,6 +40,7 @@ class RecordNotes extends StatefulWidget {
   final int? initialTab;
   final ValueChanged<int> onTab;
   final VoidCallback onChanged;
+  final VoidCallback? onTranscriptChanged;
   final VoidCallback? onEdit;
   final ValueChanged<Annotation?> share;
   final SharedPreferences prefs;
@@ -90,8 +93,8 @@ class _RecordNotesState extends State<RecordNotes> {
   String get key => 'video.annotations.${widget.id}';
   String get transcriptKey => 'video.transcript.${widget.id}';
   late List<Annotation> transcript = [
-    for (final entry in widget.prefs.getStringList(transcriptKey) ?? <String>[])
-      jsonDecode(entry) as Annotation,
+    for (final cue in readTranscript(widget.prefs, widget.id))
+      {'ms': cue.ms, 'name': cue.text},
   ];
 
   @override
@@ -294,7 +297,10 @@ class _RecordNotesState extends State<RecordNotes> {
       )) {
         throw const FormatException();
       }
-      if (mounted) setState(() => transcript = rows);
+      if (mounted) {
+        setState(() => transcript = rows);
+        widget.onTranscriptChanged?.call();
+      }
     } catch (_) {
       failure(
         'Выберите файл SRT или WebVTT в UTF-8 до 1 МБ с тайм-кодами этой записи.',

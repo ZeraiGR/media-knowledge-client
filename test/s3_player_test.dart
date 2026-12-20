@@ -86,6 +86,87 @@ void main() {
   });
 
   testWidgets(
+    'A chat subtitle hit opens the exact cue before the saved position',
+    (tester) async {
+      final mobile = defaultTargetPlatform == TargetPlatform.android;
+      tester.view.physicalSize = mobile
+          ? const Size(390, 844)
+          : const Size(1440, 910);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final id = 'c' * 32;
+      final url =
+          'https://storage.yandexcloud.net/example/videos/$id.mp4?X-Amz-Signature=${'b' * 64}';
+      SharedPreferences.setMockInitialValues({
+        'video.transcript.$id': [
+          jsonEncode({'ms': 12450, 'name': 'Жёсткий свет'}),
+        ],
+        'video.transcript.other': [
+          jsonEncode({'ms': 2, 'name': 'Жёсткий свет из другого чата'}),
+        ],
+      });
+      final prefs = await SharedPreferences.getInstance();
+      http.Response json(Object v) =>
+          http.Response.bytes(utf8.encode(jsonEncode(v)), 200);
+      final client = MockClient((req) async {
+        if (req.url.path.endsWith('/chats')) {
+          return json([
+            {'id': 'one', 'title': 'Курс фотографии', 'folder': 'Обучение'},
+          ]);
+        }
+        if (req.url.path.endsWith('/videos')) {
+          return json([
+            {'id': id, 'chatId': 'one', 'title': 'Введение', 'bytes': 120},
+            {'id': 'other', 'chatId': 'two', 'title': 'Другой', 'bytes': 100},
+          ]);
+        }
+        if (req.url.path.endsWith('/position')) {
+          return json({'version': 2, 'ms': 89000, 'op': 'a' * 32});
+        }
+        if (req.url.path.endsWith('/annotations')) {
+          return json({'version': 0, 'items': []});
+        }
+        if (req.url.path.endsWith('/play')) return json({'url': url});
+        return http.Response('', 404);
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: mediaTheme(Brightness.light),
+          home: VideoLibrary(
+            origin: Uri.parse('https://example.org'),
+            client: client,
+            prefs: prefs,
+            onConnect: () {},
+            onAbout: () {},
+            toggleTheme: () {},
+            updateAvailable: false,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      if (mobile) {
+        await tester.tap(find.text('Курс фотографии').first);
+        await tester.pumpAndSettle();
+      }
+      await tester.enterText(find.byType(TextField).last, '  ЖЕСТКИЙ  свет ');
+      await tester.pumpAndSettle();
+      expect(find.text('Жёсткий свет из другого чата'), findsNothing);
+      expect(find.textContaining('Транскрипция · Введение'), findsOneWidget);
+      await tester.tap(find.text('Жёсткий свет'));
+      await tester.pumpAndSettle();
+      expect(player.position, const Duration(milliseconds: 12450));
+      expect(player.playing, isTrue);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpAndSettle();
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.android,
+      TargetPlatform.macOS,
+      TargetPlatform.windows,
+    }),
+  );
+
+  testWidgets(
     'desktop keeps a single player across drag, keyboard and window changes',
     (tester) async {
       final platform = defaultTargetPlatform;

@@ -68,6 +68,8 @@ class S3Player extends StatefulWidget {
     super.key,
     this.requestLink,
     this.readOnly = false,
+    this.startMs,
+    this.onTranscriptChanged,
     this.study,
     this.learning,
     this.localFile,
@@ -81,6 +83,8 @@ class S3Player extends StatefulWidget {
     this.title = 'Тестовая запись',
   });
   final bool readOnly;
+  final int? startMs;
+  final VoidCallback? onTranscriptChanged;
   final LearningPlan? learning;
   final File? localFile;
   final StudySync? study;
@@ -268,11 +272,11 @@ class _S3PlayerState extends State<S3Player>
       if (_key != key) {
         _key = key;
         _position = resumePoint(
-          widget.study?.position ?? _prefs?.getInt(key),
+          widget.startMs ?? widget.study?.position ?? _prefs?.getInt(key),
           player.value.duration,
         );
         _lastMs = _position.inMilliseconds;
-        _wantsPlay = _position == Duration.zero;
+        _wantsPlay = widget.startMs != null || _position == Duration.zero;
       }
       _refreshAt = automatic ? _position : null;
       if (_position > Duration.zero) {
@@ -909,7 +913,8 @@ class _S3PlayerState extends State<S3Player>
                 playClip: _playClip,
                 duration: player.value.duration.inMilliseconds,
                 onChanged: () => setState(_reloadTimeline),
-                initialTab: _tab,
+                initialTab: _tab ?? (widget.startMs == null ? null : 3),
+                onTranscriptChanged: widget.onTranscriptChanged,
                 onTab: (value) => _tab = value,
               ),
             ),

@@ -9,6 +9,7 @@ import 'package:media_knowledge/library_api.dart';
 import 'package:media_knowledge/record_form.dart';
 import 'package:media_knowledge/record_links.dart';
 import 'package:media_knowledge/record_notes.dart';
+import 'package:media_knowledge/transcript_search.dart';
 import 'package:media_knowledge/record_tabs.dart';
 import 'package:media_knowledge/record_timeline.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -76,6 +77,35 @@ void main() {
       ]) {
         expect(RecordLink.parse(value), isNull);
       }
+    },
+  );
+
+  test(
+    'Search across cues, then replace captions and remove the recording',
+    () async {
+      final prefs = await SharedPreferences.getInstance();
+      final video = VideoEntry(id, 'Введение', 1, chatId: 'one', format: 'mp3');
+      final search = TranscriptSearch();
+      await prefs.setStringList('video.transcript.$id', [
+        'bad json',
+        jsonEncode({'ms': 501, 'name': 'Мягкий свет'}),
+        jsonEncode({'ms': 2400, 'name': 'падает слева'}),
+      ]);
+      final hits = search.find(prefs, [video], 'one', 'СВЕТ   падает');
+      expect(hits.single.ms, 501);
+      expect(hits.single.text, 'Мягкий свет падает слева');
+      expect(
+        search.find(prefs, [video], 'one', 'падает слева').single.ms,
+        2400,
+      );
+      await prefs.setStringList('video.transcript.$id', [
+        jsonEncode({'ms': 4000, 'name': '[Новый] текст'}),
+      ]);
+      search.invalidate(id);
+      expect(search.find(prefs, [video], 'one', 'свет'), isEmpty);
+      expect(search.find(prefs, [video], 'one', '[Новый]').single.ms, 4000);
+      expect(search.find(prefs, [video], 'two', 'текст'), isEmpty);
+      expect(search.find(prefs, [], 'one', 'текст'), isEmpty);
     },
   );
 

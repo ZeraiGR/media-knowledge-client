@@ -20,6 +20,7 @@ import 'posts.dart';
 import 'record_links.dart';
 import 's3_player.dart';
 import 'study_sync.dart';
+import 'transcript_search.dart';
 import 'workspace_sync.dart';
 
 part 'desktop_library.dart';
@@ -131,6 +132,8 @@ class _VideoLibraryState extends State<VideoLibrary>
   bool get desktop => isDesktopPlatform(defaultTargetPlatform);
   final searchFocus = FocusNode();
   VideoEntry? watching;
+  int? startMs;
+  final transcriptSearch = TranscriptSearch();
   bool fullscreen = false;
   bool plan = false;
   late final learning = LearningPlan(api, prefs);
@@ -1006,7 +1009,7 @@ class _VideoLibraryState extends State<VideoLibrary>
     }
   }
 
-  void play(VideoEntry item) {
+  void play(VideoEntry item, {int? atMs}) {
     if (item.isPost) {
       if (downloads.local(item.id) != null &&
           !videos.any((v) => v.id == item.id)) {
@@ -1017,13 +1020,18 @@ class _VideoLibraryState extends State<VideoLibrary>
       return;
     }
     if (desktop) {
-      setState(() => watching = item);
+      setState(() {
+        watching = item;
+        startMs = atMs;
+      });
       return;
     }
     Navigator.push(
       context,
       MaterialPageRoute(
         builder: (_) => S3Player(
+          startMs: atMs,
+          onTranscriptChanged: () => invalidateTranscript(item.id),
           learning: learning,
           localFile: downloads.local(item.id),
           study: study(item),
@@ -1721,9 +1729,50 @@ class _VideoLibraryState extends State<VideoLibrary>
     );
   }
 
+  void invalidateTranscript(String id) {
+    transcriptSearch.invalidate(id);
+    if (mounted) setState(() {});
+  }
+
+  Widget transcriptCard(TranscriptHit hit) {
+    final colors = Theme.of(context).colorScheme;
+    return Material(
+      color: colors.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(10),
+        side: BorderSide(color: colors.outlineVariant),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () {
+          searchFocus.unfocus();
+          play(hit.entry, atMs: hit.ms);
+        },
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Транскрипция · ${hit.entry.title} · ${clipTime(hit.ms)}',
+                style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                hit.text,
+                style: const TextStyle(fontSize: 14, height: 1.45),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget conversation(Chat chat) {
     final colors = Theme.of(context).colorScheme;
     final query = search.text.trim().toLowerCase();
+    final hits = transcriptSearch.find(prefs, videos, chat.id, query);
     final entries = videos
         .where(
           (v) =>
@@ -1789,6 +1838,11 @@ class _VideoLibraryState extends State<VideoLibrary>
               ),
               const SizedBox(width: 8),
               Expanded(child: searchField(true)),
+              if (query.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(left: 8),
+                  child: Text('${entries.length + hits.length}'),
+                ),
             ],
           ),
         ),
@@ -1801,10 +1855,12 @@ class _VideoLibraryState extends State<VideoLibrary>
               child: ListView.separated(
                 padding: const EdgeInsets.fromLTRB(16, 18, 16, 16),
                 physics: const AlwaysScrollableScrollPhysics(),
-                itemCount: entries.isEmpty ? 1 : entries.length,
+                itemCount: entries.isEmpty && hits.isEmpty
+                    ? 1
+                    : entries.length + hits.length,
                 separatorBuilder: (_, _) => const SizedBox(height: 16),
                 itemBuilder: (_, i) {
-                  if (entries.isEmpty) {
+                  if (entries.isEmpty && hits.isEmpty) {
                     return Padding(
                       padding: const EdgeInsets.all(24),
                       child: Text(
@@ -1815,8 +1871,10 @@ class _VideoLibraryState extends State<VideoLibrary>
                       ),
                     );
                   }
-                  final e = entries[i];
-                  return recordingCard(e);
+                  if (i >= entries.length) {
+                    return transcriptCard(hits[i - entries.length]);
+                  }
+                  return recordingCard(entries[i]);
                 },
               ),
             ),

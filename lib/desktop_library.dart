@@ -143,7 +143,10 @@ class _DesktopLibrary extends StatelessWidget {
                     prefs: library.prefs,
                     fullscreen: library.fullscreen,
                     child: S3Player(
-                      key: ValueKey(open.id),
+                      key: ValueKey((open.id, library.startMs)),
+                      startMs: library.startMs,
+                      onTranscriptChanged: () =>
+                          library.invalidateTranscript(open.id),
                       learning: library.learning,
                       localFile: library.downloads.local(open.id),
                       study: library.study(open),
@@ -437,15 +440,17 @@ class _DesktopLibrary extends StatelessWidget {
     );
   }
 
-  Widget _cards(Chat chat, List<VideoEntry> entries) {
+  Widget _cards(Chat chat, List<VideoEntry> entries, List<TranscriptHit> hits) {
     Widget card(BuildContext context, int index) => Padding(
-      key: ValueKey(entries[index].id),
+      key: index < entries.length ? ValueKey(entries[index].id) : null,
       padding: const EdgeInsets.only(bottom: 16),
       child: Align(
         alignment: Alignment.centerLeft,
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 560),
-          child: library.recordingCard(entries[index]),
+          child: index < entries.length
+              ? library.recordingCard(entries[index])
+              : library.transcriptCard(hits[index - entries.length]),
         ),
       ),
     );
@@ -454,12 +459,18 @@ class _DesktopLibrary extends StatelessWidget {
       key: PageStorageKey(chat.id),
       padding: padding,
       itemBuilder: card,
-      itemCount: entries.length,
+      itemCount: entries.length + hits.length,
     );
   }
 
   Widget _feed(BuildContext context, Chat chat, Color background) {
     final query = library.search.text.toLowerCase().trim();
+    final hits = library.transcriptSearch.find(
+      library.prefs,
+      library.videos,
+      chat.id,
+      query,
+    );
     final entries = library.videos
         .where(
           (e) =>
@@ -526,6 +537,11 @@ class _DesktopLibrary extends StatelessWidget {
               const Icon(LucideIcons.search, size: 15),
               const SizedBox(width: 8),
               Expanded(child: library.searchField(true)),
+              if (query.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(left: 8),
+                  child: Text('${entries.length + hits.length}'),
+                ),
               const SizedBox(width: 30),
             ],
           ),
@@ -534,7 +550,7 @@ class _DesktopLibrary extends StatelessWidget {
         Expanded(
           child: ColoredBox(
             color: background,
-            child: entries.isEmpty
+            child: entries.isEmpty && hits.isEmpty
                 ? Center(
                     child: Text(
                       query.isNotEmpty
@@ -542,7 +558,7 @@ class _DesktopLibrary extends StatelessWidget {
                           : 'В этом чате пока нет записей',
                     ),
                   )
-                : _cards(chat, entries),
+                : _cards(chat, entries, hits),
           ),
         ),
         if (!library.showingUnfiled) ...[
