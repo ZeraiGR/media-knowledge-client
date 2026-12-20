@@ -234,6 +234,51 @@ class _PlanView extends StatelessWidget {
                 ),
               ),
               Text('${c.ids.length}'),
+              ActionDots('Действия с подборкой: ${c.name}', [
+                (
+                  LucideIcons.pencil,
+                  'Переименовать',
+                  () => collectionName(
+                    context,
+                    model,
+                    heading: 'Переименовать подборку',
+                    submit: 'Сохранить',
+                    original: c,
+                    description: 'Изменится только название подборки.',
+                    onSave: (name) => model.renameCollection(c.id, name),
+                  ),
+                ),
+                (
+                  LucideIcons.copy,
+                  'Создать копию',
+                  () => collectionName(
+                    context,
+                    model,
+                    heading: 'Копия подборки',
+                    submit: 'Создать копию',
+                    original: c,
+                    copy: true,
+                    description:
+                        'Порядок фрагментов из «${c.name}» сохранится. Копию можно менять отдельно.',
+                    onSave: (name) => model.copyCollection(c.id, name),
+                  ),
+                ),
+                (
+                  LucideIcons.trash2,
+                  'Удалить подборку',
+                  () async {
+                    if (await confirmCollectionAction(
+                          context,
+                          'Удалить подборку?',
+                          '«${c.name}» исчезнет на всех устройствах. Записи и фрагменты сохранятся.',
+                          'Удалить',
+                        ) &&
+                        context.mounted) {
+                      model.deleteCollection(c.id);
+                    }
+                  },
+                ),
+              ]),
             ],
           ),
           const SizedBox(height: 10),

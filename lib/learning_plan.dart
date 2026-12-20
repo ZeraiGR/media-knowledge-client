@@ -193,14 +193,39 @@ class LearningPlan extends ChangeNotifier {
 
   String createCollection(String name, String key, Map<String, dynamic> clip) {
     if (checkName(name) != null) throw ArgumentError('Invalid collection name');
+    clips[key] = clip;
+    return _create(name, [key]);
+  }
+
+  String _create(String name, List<String> ids) {
     final rng = Random.secure();
     final id = List.generate(
       16,
       (_) => rng.nextInt(256).toRadixString(16).padLeft(2, '0'),
     ).join();
-    clips[key] = clip;
-    _store(ClipCollection(id, name.trim(), [key]));
+    _store(ClipCollection(id, name.trim(), ids));
     return id;
+  }
+
+  void renameCollection(String id, String name) {
+    final c = collections[id];
+    if (c == null ||
+        checkName(name, except: id) != null ||
+        c.name == name.trim()) {
+      return;
+    }
+    _store(ClipCollection(id, name.trim(), c.ids));
+  }
+
+  String? copyCollection(String id, String name) {
+    final c = collections[id];
+    if (c == null || checkName(name) != null) return null;
+    return _create(name, [...c.ids]);
+  }
+
+  void deleteCollection(String id) {
+    if (!collections.containsKey(id)) return;
+    _change(_Progress(queue, history), groups: {...collections}..remove(id));
   }
 
   bool addClip(String id, String key, Map<String, dynamic> clip) {

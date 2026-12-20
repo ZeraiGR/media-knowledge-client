@@ -92,18 +92,23 @@ Future<void> collectClip(
 Future<void> collectionName(
   BuildContext context,
   LearningPlan model, {
+  String heading = 'Новая подборка',
+  String submit = 'Создать и добавить',
+  ClipCollection? original,
+  bool copy = false,
   required String description,
   required ValueChanged<String> onSave,
 }) async {
-  var name = '';
+  final initial = copy ? '' : original?.name ?? '';
+  var name = initial;
   String? error;
   await panel<void>(
     context,
-    'Новая подборка',
+    heading,
     StatefulBuilder(
       builder: (ctx, update) {
         return PopScope(
-          canPop: name.trim().isEmpty,
+          canPop: name.trim() == initial,
           onPopInvokedWithResult: (done, _) async {
             if (!done && await confirmDiscard(ctx) && ctx.mounted) {
               Navigator.pop(ctx);
@@ -114,7 +119,8 @@ Future<void> collectionName(
             children: [
               Text(description),
               const SizedBox(height: 16),
-              TextField(
+              TextFormField(
+                initialValue: initial,
                 autofocus: true,
                 decoration: InputDecoration(
                   labelText: 'Название',
@@ -128,7 +134,14 @@ Future<void> collectionName(
               const SizedBox(height: 20),
               FilledButton(
                 onPressed: () {
-                  final issue = model.checkName(name);
+                  final issue =
+                      original != null &&
+                          !model.collections.containsKey(original.id)
+                      ? 'Подборка удалена на другом устройстве'
+                      : model.checkName(
+                          name,
+                          except: copy ? null : original?.id,
+                        );
                   if (issue != null) {
                     update(() => error = issue);
                     return;
@@ -136,7 +149,7 @@ Future<void> collectionName(
                   onSave(name.trim());
                   Navigator.pop(ctx);
                 },
-                child: const Text('Создать и добавить'),
+                child: Text(submit),
               ),
             ],
           ),

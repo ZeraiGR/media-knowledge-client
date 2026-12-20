@@ -246,6 +246,70 @@ void main() {
       await t.pumpWidget(const SizedBox.shrink());
     },
   );
+  test(
+    'Independent duplicate, concurrent rename and removal never revive a collection',
+    () async {
+      final a = await device();
+      final clip = a.clips['video:part']!;
+      final id = a.createCollection('Оригинал', 'video:part', clip);
+      await a.refresh();
+      final b = await device();
+      expect(b.copyCollection(id, ' ОРИГИНАЛ '), isNull);
+      final copy = a.copyCollection(id, 'Копия')!;
+      a.removeClip(copy, 'video:part');
+      a.renameCollection(id, 'Связки');
+      await a.refresh();
+      expect(a.collections[copy]!.ids, isEmpty);
+      expect(a.collections[id]!.ids, ['video:part']);
+      b.addClip(id, 'audio:beat', clip);
+      await b.refresh();
+      expect(b.collections[id]!.name, 'Связки');
+      expect(b.collections[id]!.ids.length, 2);
+      a.deleteCollection(id);
+      await a.refresh();
+      b.renameCollection(id, 'Ненужное имя');
+      await b.refresh();
+      expect(b.collections.keys, [copy]);
+      expect(a.clips, contains('video:part'));
+    },
+  );
+
+  testWidgets('Owner edits collection from menu and confirms deletion', (
+    t,
+  ) async {
+    server.data['collections'] = [
+      {
+        'id': 'one',
+        'name': 'Разминка',
+        'clips': ['video:part'],
+      },
+    ];
+    SharedPreferences.setMockInitialValues({});
+    await t.pumpWidget(server.app(await SharedPreferences.getInstance()));
+    await t.pumpAndSettle();
+    Future<void> tap(Finder f) async {
+      await t.tap(f.first);
+      await t.pumpAndSettle();
+    }
+
+    await tap(find.text('Мой план'));
+    await tap(find.text('Подборки'));
+    await tap(find.byTooltip('Действия с подборкой: Разминка'));
+    await tap(find.text('Переименовать'));
+    expect(find.text('Разминка'), findsWidgets);
+    await t.enterText(find.byType(TextFormField), 'Ритм');
+    await t.pump();
+    await tap(find.text('Сохранить'));
+    await tap(find.byTooltip('Действия с подборкой: Ритм'));
+    await tap(find.text('Удалить подборку'));
+    await tap(find.text('Отмена'));
+    await tap(find.byTooltip('Действия с подборкой: Ритм'));
+    await tap(find.text('Удалить подборку'));
+    await tap(find.text('Удалить'));
+    expect(server.data['collections'], isEmpty);
+    expect(server.data['clips'], contains('video:part'));
+    await t.pumpWidget(const SizedBox.shrink());
+  });
   test('An edit while the first write is in flight is preserved', () async {
     final plan = await device();
     server.gate = Completer<void>();

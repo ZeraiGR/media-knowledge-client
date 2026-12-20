@@ -400,3 +400,10 @@ the learning queue intact. Unavailable clips remain visible but disabled.
 The owner plan syncs collection IDs and ordered references alongside progress.
 Concurrent removals win, independent additions are merged, and the server's
 order wins when both devices rearrange the same clips.
+
+## Collection management (client 0.1.26)
+
+Use «⋯» on a collection to rename, duplicate or delete it. A duplicate
+starts with the same ordered references and then changes independently.
+Deleting a collection after confirmation syncs across the owner's devices
+without removing annotations, media, other lists or queue entries.
