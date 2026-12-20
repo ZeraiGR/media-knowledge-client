@@ -719,6 +719,92 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  for (final format in ['mp4', 'mp3']) {
+    testWidgets(
+      'repeat a $format clip, keep pause, cancel without seeking and stop at EOF',
+      (tester) async {
+        tester.view.physicalSize = const Size(320, 800);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final id = 'c' * 32;
+        final url =
+            'https://storage.yandexcloud.net/example/videos/$id.$format?X-Amz-Signature=${'b' * 64}';
+        SharedPreferences.setMockInitialValues({
+          'video.annotations.$id': [
+            jsonEncode({'ms': 3250, 'end': 8000, 'name': 'Шаг', 'tab': 2}),
+            jsonEncode({
+              'ms': 186000,
+              'end': 190000,
+              'name': 'Финал',
+              'tab': 2,
+            }),
+          ],
+        });
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: mediaTheme(Brightness.light),
+            home: S3Player(
+              videoId: id,
+              format: format,
+              requestLink: () async => url,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        Future<void> tap(Finder item) async {
+          await tester.ensureVisible(item);
+          await tester.pumpAndSettle();
+          await tester.tap(item);
+          await tester.pumpAndSettle();
+        }
+
+        Future<void> advance(int ms) async {
+          player.position = Duration(milliseconds: ms);
+          await tester.pump(const Duration(milliseconds: 200));
+          await tester.pumpAndSettle();
+        }
+
+        Future<void> repeat(String title) async {
+          await tap(find.byTooltip('Действия с фрагментом: $title'));
+          await tap(find.text('Повторять по кругу'));
+        }
+
+        await tap(find.text('Фрагменты').last);
+        await repeat('Шаг');
+        expect(player.position.inMilliseconds, 3250);
+        expect(player.playing, isTrue);
+        await advance(8100);
+        expect(player.position.inMilliseconds, 3250);
+        await tap(find.byTooltip('Пауза'));
+        expect(player.playing, isFalse);
+        await tester.pump(const Duration(seconds: 1));
+        expect(player.playing, isFalse);
+        await tap(find.byTooltip('Воспроизвести'));
+        await tap(find.byTooltip('На весь экран'));
+        await advance(8020);
+        expect(player.position.inMilliseconds, 3250);
+        await advance(5450);
+        await tap(find.byTooltip('Выключить повтор'));
+        expect(player.position.inMilliseconds, 5450);
+        await advance(8200);
+        expect(player.position.inMilliseconds, 8200);
+        expect(player.playing, isTrue);
+        await tap(find.byTooltip('Свернуть'));
+        await repeat('Финал');
+        player.events.add(VideoEvent(eventType: VideoEventType.completed));
+        await tester.pumpAndSettle();
+        expect(player.position.inMilliseconds, 186000);
+        expect(player.playing, isTrue);
+        await tap(find.text('Шаг').last);
+        expect(find.byTooltip('Выключить повтор'), findsNothing);
+        await advance(8050);
+        expect(player.position.inMilliseconds, 8000);
+        expect(player.playing, isFalse);
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
+  }
+
   test('clip times include fractional seconds and hours', () {
     for (final ms in [0, 1, 123, 7400, 59999, 3600000, 6800800]) {
       expect(parseClipTime(clipTime(ms)), ms);

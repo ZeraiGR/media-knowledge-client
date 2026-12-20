@@ -127,6 +127,15 @@ class _S3PlayerState extends State<S3Player>
   bool _editing = false;
   bool _previewFailed = false;
   int? _stopMs;
+  Annotation? _repeating;
+  void _cancelRange() {
+    _playRequest++;
+    _stopMs = null;
+    _repeating = null;
+  }
+
+  void _stopRepeat() => setState(_cancelRange);
+
   int _playRequest = 0;
   String? _updatedTitle;
   String get _title => docked ? widget.title : (_updatedTitle ?? widget.title);
@@ -161,10 +170,19 @@ class _S3PlayerState extends State<S3Player>
 
   void _reloadTimeline() {
     if (widget.videoId == null || widget.readOnly) return;
-    _timeline = RecordTimeline(
-      annotations(_prefs!, widget.videoId!),
-      _player!.value.duration.inMilliseconds,
-    );
+    final rows = annotations(_prefs!, widget.videoId!);
+    if (_repeating case final loop?) {
+      if (!rows.any(
+        (row) =>
+            row['tab'] == 2 &&
+            row['id'] == loop['id'] &&
+            row['ms'] == loop['ms'] &&
+            row['end'] == loop['end'],
+      )) {
+        _cancelRange();
+      }
+    }
+    _timeline = RecordTimeline(rows, _player!.value.duration.inMilliseconds);
   }
 
   bool _controlsVisible = true;
@@ -315,9 +333,9 @@ class _S3PlayerState extends State<S3Player>
 
   void _interrupted() {
     if (!mounted || _loading || _player == null) return;
+    _cancelRange();
     if (_editing) {
       _stall?.cancel();
-      _stopMs = null;
       _wantsPlay = false;
       if (!_previewFailed) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -359,7 +377,12 @@ class _S3PlayerState extends State<S3Player>
     if (_stopMs case final int stop
         when value.position.inMilliseconds >= stop || value.isCompleted) {
       _stopMs = null;
-      _finishClip(stop);
+      if (_repeating case final loop? when _wantsPlay) {
+        unawaited(_restartClip(loop, stop));
+      } else {
+        _repeating = null;
+        _finishClip(stop);
+      }
       return;
     }
     if (value.isCompleted) {
@@ -412,9 +435,26 @@ class _S3PlayerState extends State<S3Player>
     if (state != AppLifecycleState.resumed) _save(force: true);
   }
 
+  Future<void> _restartClip(Annotation loop, int stop) async {
+    final request = _playRequest;
+    final player = _player!;
+    await _seek((loop['ms'] as int).toDouble(), save: false);
+    if (!mounted || request != _playRequest || player != _player) return;
+    _stopMs = stop;
+    // At EOF the platform can pause by itself. A user pause always wins.
+    if (_wantsPlay && !player.value.isPlaying) {
+      try {
+        await player.play().timeout(_stallLimit);
+      } catch (_) {
+        if (mounted && player == _player && request == _playRequest) {
+          _interrupted();
+        }
+      }
+    }
+  }
+
   Future<void> _pauseClip() async {
-    _playRequest++;
-    _stopMs = null;
+    _cancelRange();
     if (_wantsPlay && mounted) await _toggle();
   }
 
@@ -424,10 +464,16 @@ class _S3PlayerState extends State<S3Player>
     if (mounted && current == _playRequest) await _seek(end.toDouble());
   }
 
-  Future<void> _playClip(int start, int? end) async {
-    if (_previewFailed) return;
-    final request = ++_playRequest;
-    _stopMs = null;
+  Future<void> _playClip(int start, int? end, {Annotation? repeat}) async {
+    if (_previewFailed || _seeking || _loading || _player == null) return;
+    if (repeat != null &&
+        (start >= _player!.value.duration.inMilliseconds ||
+            end == null ||
+            end <= start)) {
+      return;
+    }
+    _cancelRange();
+    final request = _playRequest;
     if (_wantsPlay) await _toggle();
     if (!mounted || request != _playRequest || _seeking) return;
     await _seek(start.toDouble());
@@ -439,6 +485,7 @@ class _S3PlayerState extends State<S3Player>
       return;
     }
     _stopMs = end;
+    _repeating = repeat;
     await _toggle();
   }
 
@@ -447,6 +494,7 @@ class _S3PlayerState extends State<S3Player>
   ) async {
     final player = _player;
     if (player == null || _seeking || _editing) return null;
+    _cancelRange();
     final initial = player.value.position;
     await _save(force: true);
     if (!mounted || player != _player) return null;
@@ -549,7 +597,7 @@ class _S3PlayerState extends State<S3Player>
     }
   }
 
-  Future<void> _seek(double ms) async {
+  Future<void> _seek(double ms, {bool save = true}) async {
     final player = _player;
     if (player == null || _seeking) return;
     setState(() => _seeking = true);
@@ -557,7 +605,7 @@ class _S3PlayerState extends State<S3Player>
     _position = Duration(milliseconds: ms.round());
     try {
       await player.seekTo(_position).timeout(_stallLimit);
-      if (player == _player) await _save(force: true);
+      if (save && player == _player) await _save(force: true);
     } catch (_) {
       if (player == _player) _interrupted();
     } finally {
@@ -647,7 +695,7 @@ class _S3PlayerState extends State<S3Player>
     final player = _player;
     void skip(int seconds) {
       if (player == null) return;
-      _stopMs = null;
+      _cancelRange();
       _showControls();
       _seek(
         (player.value.position.inMilliseconds + seconds * 1000)
@@ -908,13 +956,21 @@ class _S3PlayerState extends State<S3Player>
                 prefs: _prefs!,
                 position: () => player.value.position,
                 seek: (ms) {
-                  _stopMs = null;
+                  _cancelRange();
                   _seek(ms);
                 },
                 editClip: _editClip,
                 share: _share,
                 onEdit: widget.editRecording == null ? null : _editRecording,
                 playClip: _playClip,
+                repeating: _repeating,
+                onRepeat: (clip) {
+                  if (clip == null) {
+                    _stopRepeat();
+                  } else {
+                    _playClip(clip['ms'], clip['end'], repeat: clip);
+                  }
+                },
                 duration: player.value.duration.inMilliseconds,
                 onChanged: () => setState(_reloadTimeline),
                 initialTab: _tab ?? (widget.startMs == null ? null : 3),
@@ -939,6 +995,45 @@ class _S3PlayerState extends State<S3Player>
       color: Colors.white,
     ),
   );
+
+  Widget _repeatButton(Annotation clip) {
+    final compact = _fullscreen && MediaQuery.sizeOf(context).width < 460;
+    final times = '${clipTime(clip["ms"])}–${clipTime(clip["end"])}';
+    return Tooltip(
+      message: 'Выключить повтор',
+      child: TextButton(
+        onPressed: _stopRepeat,
+        style: TextButton.styleFrom(
+          backgroundColor: Colors.black54,
+          foregroundColor: Colors.white,
+          minimumSize: const Size(44, 40),
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(10),
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.repeat, size: 17, color: Color(0xffffbe5c)),
+            if (!compact)
+              Padding(
+                padding: const EdgeInsets.only(left: 6),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 102),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(times, style: const TextStyle(fontSize: 12)),
+                  ),
+                ),
+              ),
+            const SizedBox(width: 5),
+            const Icon(Icons.close, size: 15),
+          ],
+        ),
+      ),
+    );
+  }
 
   Widget _surface(VideoPlayerController player) => ColoredBox(
     color: Colors.black,
@@ -969,7 +1064,7 @@ class _S3PlayerState extends State<S3Player>
             max: end,
             onChanged: _seeking ? null : (ms) => setState(() => _drag = ms),
             onChangeEnd: (ms) {
-              _stopMs = null;
+              _cancelRange();
               _seek(ms);
               _showControls();
             },
@@ -980,7 +1075,7 @@ class _S3PlayerState extends State<S3Player>
           onPressed: _seeking
               ? null
               : () {
-                  _stopMs = null;
+                  _cancelRange();
                   _seek((pos + seconds * 1000).clamp(0.0, end));
                 },
           style: IconButton.styleFrom(
@@ -1043,6 +1138,8 @@ class _S3PlayerState extends State<S3Player>
                     ],
                   ),
                 ),
+              if (controls && _repeating != null)
+                Positioned(left: 8, top: 8, child: _repeatButton(_repeating!)),
               if (controls && (!docked || _fullscreen))
                 Positioned(
                   top: 8,

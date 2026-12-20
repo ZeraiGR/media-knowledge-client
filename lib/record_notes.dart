@@ -23,6 +23,8 @@ class RecordNotes extends StatefulWidget {
     required this.seek,
     required this.editClip,
     required this.playClip,
+    this.onRepeat,
+    this.repeating,
     required this.initialTab,
     required this.onTab,
     required this.duration,
@@ -56,6 +58,8 @@ class RecordNotes extends StatefulWidget {
   final ValueChanged<double> seek;
   final Future<Annotation?> Function(Annotation?) editClip;
   final void Function(int, int) playClip;
+  final ValueChanged<Annotation?>? onRepeat;
+  final Annotation? repeating;
   @override
   State<RecordNotes> createState() => _RecordNotesState();
 }
@@ -766,6 +770,12 @@ class _RecordNotesState extends State<RecordNotes> {
           );
         }
         final e = visible[index - 1];
+        final repeating =
+            tab == 2 &&
+            widget.repeating != null &&
+            widget.repeating!['id'] == e['id'] &&
+            widget.repeating!['ms'] == e['ms'] &&
+            widget.repeating!['end'] == e['end'];
         return Column(
           children: [
             InkWell(
@@ -777,7 +787,10 @@ class _RecordNotesState extends State<RecordNotes> {
                 child: Row(
                   children: [
                     if (tab == 2)
-                      const Icon(LucideIcons.play, size: 16)
+                      Icon(
+                        repeating ? Icons.repeat : LucideIcons.play,
+                        size: 16,
+                      )
                     else
                       Text(
                         clipTime(e['ms']),
@@ -821,6 +834,14 @@ class _RecordNotesState extends State<RecordNotes> {
                           return ActionDots(
                             'Действия с фрагментом: ${e['name']}',
                             [
+                              if (widget.onRepeat case final repeat?)
+                                (
+                                  Icons.repeat,
+                                  repeating
+                                      ? 'Выключить повтор'
+                                      : 'Повторять по кругу',
+                                  () => repeat(repeating ? null : e),
+                                ),
                               if (widget.learning case final model?
                                   when e['id'] != null)
                                 (

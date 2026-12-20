@@ -66,6 +66,19 @@ The player resumes at the saved position and waits for Play. The client
 can request a fresh URL for the same video on a
 stream error. Video compatibility depends on device codecs. Keep the original.
 
+## Repeat a saved clip (client 0.1.24)
+
+Open “Фрагменты”, then “⋯” next to a clip and choose “Повторять по кругу”.
+The player restarts at the first timestamp when it reaches the second.
+Pause and full screen preserve the range. Tap the repeat indicator or
+choose “Выключить повтор” to continue from the current position. Tapping
+a clip normally still plays it once.
+
+Changing clips, seeking manually, editing the range or leaving the recording
+clears repeat mode. It is local to the current player session. Restarts use
+the platform player's position events and seeks. Timing depends on the
+decoder and available buffering. No new server or storage settings are needed.
+
 ## Search across chats (client 0.1.23)
 
 On Android use “Поиск чатов и реплик” above the chat list. On macOS or
