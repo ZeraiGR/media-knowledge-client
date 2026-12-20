@@ -65,6 +65,19 @@ The app does not fetch remote images embedded in posts.
 The player resumes at the saved position and waits for Play. The client
 can request a fresh URL for the same video on a
 stream error. Video compatibility depends on device codecs. Keep the original.
+
+## Transcript search in a chat (client 0.1.19)
+
+As the owner, open a recording, choose “Транскрипция” and import an SRT or
+WebVTT file in UTF-8 (up to 1 MiB). Return to its chat and type a phrase into
+“Найти в этой теме…”. Matching cues appear after matching materials. Select a
+cue to play from its start, including when the saved position is different.
+Opening a recording normally still uses the saved position.
+
+Search ignores case, repeated spaces and the difference between е and ё.
+A phrase may span two consecutive cues. Imports and the search index remain
+on the device. The client does not generate subtitles or share them with readers.
+
 ## Reader invitations (client 0.1.18, API 0.1.11)
 
 Use “Настройки” → “Участники и доступ” → “Пригласить читателя” on an
