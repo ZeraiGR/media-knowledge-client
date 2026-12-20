@@ -145,8 +145,7 @@ class _DesktopLibrary extends StatelessWidget {
                     child: S3Player(
                       key: ValueKey((open.id, library.startMs)),
                       startMs: library.startMs,
-                      onTranscriptChanged: () =>
-                          library.invalidateTranscript(open.id),
+                      transcriptSync: library.transcriptFor(open.id),
                       learning: library.learning,
                       localFile: library.downloads.local(open.id),
                       study: library.study(open),

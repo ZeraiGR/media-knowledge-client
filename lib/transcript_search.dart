@@ -30,6 +30,8 @@ String normalizedPhrase(String text) =>
 // Decode local captions only for the open chat. Never include a result
 // merely because an old subtitle file is still present on the device.
 class TranscriptSearch {
+  TranscriptSearch({this.source});
+  final Iterable<({int ms, String text})> Function(String id)? source;
   final _index = <String, List<({int ms, String text, String normalized})>>{};
 
   List<TranscriptHit> find(
@@ -52,7 +54,8 @@ class TranscriptSearch {
     for (final entry in entries) {
       final rows = _index.putIfAbsent(entry.id, () {
         return [
-          for (final row in readTranscript(prefs, entry.id))
+          for (final row
+              in source?.call(entry.id) ?? readTranscript(prefs, entry.id))
             (
               ms: row.ms,
               text: row.text,

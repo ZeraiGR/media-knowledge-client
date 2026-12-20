@@ -66,6 +66,20 @@ The player resumes at the saved position and waits for Play. The client
 can request a fresh URL for the same video on a
 stream error. Video compatibility depends on device codecs. Keep the original.
 
+## Private transcript sync (client 0.1.22)
+
+Use API 0.1.12 or later and the same owner account on both devices. Open
+the updated app first on the device with the original text. Existing local
+cues, imports, speech recognition results and corrections sync automatically
+through the private server. Readers cannot access the owner's transcript.
+Only cue text and timestamps are sent. The index is built locally.
+
+The app checks for changes while open (about every eight seconds) and on
+resume. Offline edits stay queued across restarts. If two versions differ,
+open “Транскрипция” → “Сравнить” and select the whole version to keep.
+Closing the sheet defers the choice. If the encoded request exceeds 1 MiB,
+the text stays local until shortened.
+
 ## Correcting a transcript (client 0.1.21)
 
 Open “Транскрипция” and click the pencil beside a cue. Saving a correction
@@ -83,7 +97,7 @@ In the packaged app on macOS 13.3 or later, download a recording as the
 owner and reopen it. Choose “Транскрипция” → “Распознать на Mac”. The
 initial confirmation downloads the multilingual Whisper base model from
 Hugging Face (141 MiB). The client checks its SHA-256 before use. The
-model stays in Application Support. No media or transcript is uploaded.
+model stays in Application Support. Recognition runs locally. The resulting cues sync as described above.
 
 The bundled CPU worker reads the first audio track in 30-second blocks.
 Russian speech and timestamps are approximate. Review the text and use
@@ -105,8 +119,7 @@ cue to play from its start, including when the saved position is different.
 Opening a recording normally still uses the saved position.
 
 Search ignores case, repeated spaces and the difference between е and ё.
-A phrase may span two consecutive cues. Imports and the search index remain
-on the device. The client does not generate subtitles or share them with readers.
+A phrase may span two consecutive cues. Search runs locally on the owner's synced cues.
 
 ## Reader invitations (client 0.1.18, API 0.1.11)
 

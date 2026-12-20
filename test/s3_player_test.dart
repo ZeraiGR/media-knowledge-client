@@ -98,6 +98,11 @@ void main() {
       final url =
           'https://storage.yandexcloud.net/example/videos/$id.mp4?X-Amz-Signature=${'b' * 64}';
       SharedPreferences.setMockInitialValues({
+        'workspace.account.https://example.org': jsonEncode({
+          'role': 'owner',
+          'login': 'owner@example.org',
+          'id': '00000000-0000-0000-0000-000000000001',
+        }),
         'video.transcript.$id': [
           jsonEncode({'ms': 12450, 'name': 'Жёсткий свет'}),
         ],
@@ -105,6 +110,7 @@ void main() {
           jsonEncode({'ms': 2, 'name': 'Жёсткий свет из другого чата'}),
         ],
       });
+      var revision = 1;
       final prefs = await SharedPreferences.getInstance();
       http.Response json(Object v) =>
           http.Response.bytes(utf8.encode(jsonEncode(v)), 200);
@@ -116,9 +122,24 @@ void main() {
         }
         if (req.url.path.endsWith('/videos')) {
           return json([
-            {'id': id, 'chatId': 'one', 'title': 'Введение', 'bytes': 120},
+            {
+              'id': id,
+              'chatId': 'one',
+              'title': 'Введение',
+              'bytes': 120,
+              'transcriptVersion': revision,
+            },
             {'id': 'other', 'chatId': 'two', 'title': 'Другой', 'bytes': 100},
           ]);
+        }
+        if (req.url.path.endsWith('/transcript')) {
+          if (req.method == 'POST') return json({'version': 1});
+          return json({
+            'version': revision,
+            'items': [
+              {'ms': 12450, 'name': 'Жёсткий свет сбоку'},
+            ],
+          });
         }
         if (req.url.path.endsWith('/position')) {
           return json({'version': 2, 'ms': 89000, 'op': 'a' * 32});
@@ -152,7 +173,13 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Жёсткий свет из другого чата'), findsNothing);
       expect(find.textContaining('Транскрипция · Введение'), findsOneWidget);
-      await tester.tap(find.text('Жёсткий свет'));
+      expect(find.text('Жёсткий свет'), findsOneWidget);
+      // A correction on another device should update the open search in place.
+      revision++;
+      await tester.pump(const Duration(seconds: 8));
+      await tester.pumpAndSettle();
+      expect(find.text('Жёсткий свет'), findsNothing);
+      await tester.tap(find.text('Жёсткий свет сбоку'));
       await tester.pumpAndSettle();
       expect(player.position, const Duration(milliseconds: 12450));
       expect(player.playing, isTrue);

@@ -12,6 +12,7 @@ import 'record_notes.dart';
 import 'local_speech.dart';
 import 'learning_plan.dart';
 import 'study_sync.dart';
+import 'transcript_sync.dart';
 import 'record_timeline.dart';
 import 'record_links.dart';
 import 'fragment_editor.dart';
@@ -70,7 +71,7 @@ class S3Player extends StatefulWidget {
     this.requestLink,
     this.readOnly = false,
     this.startMs,
-    this.onTranscriptChanged,
+    this.transcriptSync,
     this.study,
     this.learning,
     this.localFile,
@@ -85,7 +86,7 @@ class S3Player extends StatefulWidget {
   });
   final bool readOnly;
   final int? startMs;
-  final VoidCallback? onTranscriptChanged;
+  final TranscriptSync? transcriptSync;
   final LearningPlan? learning;
   final File? localFile;
   final StudySync? study;
@@ -917,7 +918,9 @@ class _S3PlayerState extends State<S3Player>
                 duration: player.value.duration.inMilliseconds,
                 onChanged: () => setState(_reloadTimeline),
                 initialTab: _tab ?? (widget.startMs == null ? null : 3),
-                onTranscriptChanged: widget.onTranscriptChanged,
+                transcriptSync: widget.study?.isReader == true
+                    ? null
+                    : widget.transcriptSync,
                 onTab: (value) => _tab = value,
               ),
             ),

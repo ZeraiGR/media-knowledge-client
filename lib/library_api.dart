@@ -44,6 +44,7 @@ class VideoEntry {
     this.chatId = 'library',
     this.description = '',
     this.format = 'mp4',
+    this.transcriptVersion = 0,
   });
   factory VideoEntry.fromJson(Map<String, dynamic> row) => VideoEntry(
     row['id'],
@@ -52,10 +53,12 @@ class VideoEntry {
     chatId: row['chatId'] ?? 'library',
     description: row['description'] ?? '',
     format: row['format'] ?? 'mp4',
+    transcriptVersion: row['transcriptVersion'] ?? 0,
   );
   final String id;
   final String title;
   final int bytes;
+  final int transcriptVersion;
   final String chatId, description, format;
   bool get isAudio => mediaTypes[format]?.startsWith('audio/') == true;
   bool get isPost => format == 'post';
@@ -143,6 +146,10 @@ class LibraryApi {
         if (req.bodyBytes.length > 1 << 20) {
           throw const LibraryError('Слишком много настроек для синхронизации.');
         }
+      } else if (path.endsWith('/transcript')) {
+        if (req.bodyBytes.length > 1 << 20) {
+          throw const LibraryError('Размер транскрипции превышает 1 МиБ.');
+        }
       } else if (path.endsWith('/annotations')) {
         if (req.bodyBytes.length > 1 << 20) {
           throw const LibraryError('Размер разметки превышает 1 МиБ.');
@@ -195,6 +202,7 @@ class LibraryApi {
     if (res.statusCode == 409 &&
         (path == 'plan' ||
             path.endsWith('/position') ||
+            path.endsWith('/transcript') ||
             path.endsWith('/annotations'))) {
       return {
         ...jsonDecode(utf8.decode(body)) as Map<String, dynamic>,

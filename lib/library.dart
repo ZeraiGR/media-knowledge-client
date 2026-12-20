@@ -21,6 +21,7 @@ import 'record_links.dart';
 import 's3_player.dart';
 import 'study_sync.dart';
 import 'transcript_search.dart';
+import 'transcript_sync.dart';
 import 'workspace_sync.dart';
 
 part 'desktop_library.dart';
@@ -133,7 +134,34 @@ class _VideoLibraryState extends State<VideoLibrary>
   final searchFocus = FocusNode();
   VideoEntry? watching;
   int? startMs;
-  final transcriptSearch = TranscriptSearch();
+  final _transcripts = <String, TranscriptSync>{};
+  TranscriptSync transcriptFor(String id) => _transcripts.putIfAbsent(id, () {
+    final state = TranscriptSync(api, prefs, id);
+    state.addListener(() => invalidateTranscript(id));
+    return state;
+  });
+  late final transcriptSearch = TranscriptSearch(
+    source: (id) => transcriptFor(
+      id,
+    ).items.map((row) => (ms: row['ms'] as int, text: row['name'] as String)),
+  );
+
+  bool _syncingTranscripts = false;
+  Future<void> _refreshTranscripts(List<VideoEntry> entries) async {
+    if (_syncingTranscripts || api.accountId == null) return;
+    _syncingTranscripts = true;
+    try {
+      for (final entry in entries) {
+        if (!mounted) return;
+        if (!entry.isPost) {
+          await transcriptFor(entry.id).refresh(entry.transcriptVersion);
+        }
+      }
+    } finally {
+      _syncingTranscripts = false;
+    }
+  }
+
   bool fullscreen = false;
   bool plan = false;
   late final learning = LearningPlan(api, prefs);
@@ -169,6 +197,9 @@ class _VideoLibraryState extends State<VideoLibrary>
   @override
   void dispose() {
     _timer?.cancel();
+    for (final state in _transcripts.values) {
+      state.dispose();
+    }
     workspace.close();
     downloads.dispose();
     learning.dispose();
@@ -382,6 +413,7 @@ class _VideoLibraryState extends State<VideoLibrary>
           entries.where((item) => item.format == 'mp4').map((item) => item.id),
         ),
       );
+      unawaited(_refreshTranscripts(entries));
       unawaited(_retryStudy(entries));
       unawaited(learning.refresh());
       if (silent &&
@@ -1031,7 +1063,7 @@ class _VideoLibraryState extends State<VideoLibrary>
       MaterialPageRoute(
         builder: (_) => S3Player(
           startMs: atMs,
-          onTranscriptChanged: () => invalidateTranscript(item.id),
+          transcriptSync: transcriptFor(item.id),
           learning: learning,
           localFile: downloads.local(item.id),
           study: study(item),

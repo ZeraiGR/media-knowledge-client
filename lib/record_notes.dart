@@ -9,6 +9,7 @@ import 'fragment_editor.dart';
 import 'record_timeline.dart';
 import 'record_tabs.dart';
 import 'transcript_search.dart';
+import 'transcript_sync.dart';
 import 'learning_plan.dart';
 import 'local_speech.dart';
 
@@ -32,6 +33,7 @@ class RecordNotes extends StatefulWidget {
     this.readerNotes,
     this.localPath,
     this.newSpeech,
+    this.transcriptSync,
     this.onTranscriptChanged,
     this.learning,
   });
@@ -45,6 +47,7 @@ class RecordNotes extends StatefulWidget {
   final VoidCallback onChanged;
   final String? localPath;
   final LocalSpeech Function()? newSpeech;
+  final TranscriptSync? transcriptSync;
   final VoidCallback? onTranscriptChanged;
   final VoidCallback? onEdit;
   final ValueChanged<Annotation?> share;
@@ -71,6 +74,7 @@ class _RecordNotesState extends State<RecordNotes> {
   @override
   void initState() {
     super.initState();
+    widget.transcriptSync?.addListener(_reloadTranscript);
     RecordTabs.changes(widget.prefs).addListener(_reloadTabs);
   }
 
@@ -85,6 +89,11 @@ class _RecordNotesState extends State<RecordNotes> {
   @override
   void didUpdateWidget(RecordNotes oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.transcriptSync != widget.transcriptSync) {
+      oldWidget.transcriptSync?.removeListener(_reloadTranscript);
+      widget.transcriptSync?.addListener(_reloadTranscript);
+      transcript = _currentTranscript();
+    }
     if (oldWidget.prefs != widget.prefs) {
       RecordTabs.changes(oldWidget.prefs).removeListener(_reloadTabs);
       RecordTabs.changes(widget.prefs).addListener(_reloadTabs);
@@ -97,13 +106,22 @@ class _RecordNotesState extends State<RecordNotes> {
   final tabKeys = List.generate(tabNames.length, (_) => GlobalKey());
   String get key => 'video.annotations.${widget.id}';
   String get transcriptKey => 'video.transcript.${widget.id}';
-  late List<Annotation> transcript = [
-    for (final cue in readTranscript(widget.prefs, widget.id))
-      {'ms': cue.ms, 'name': cue.text},
-  ];
+  void _reloadTranscript() {
+    if (mounted) setState(() => transcript = _currentTranscript());
+  }
+
+  late List<Annotation> transcript = _currentTranscript();
+  List<Annotation> _currentTranscript() => widget.readerNotes != null
+      ? []
+      : widget.transcriptSync?.items ??
+            [
+              for (final cue in readTranscript(widget.prefs, widget.id))
+                {'ms': cue.ms, 'name': cue.text},
+            ];
 
   @override
   void dispose() {
+    widget.transcriptSync?.removeListener(_reloadTranscript);
     speech?.cancel();
     RecordTabs.changes(widget.prefs).removeListener(_reloadTabs);
     scroll.dispose();
@@ -270,8 +288,74 @@ class _RecordNotesState extends State<RecordNotes> {
   String? phase;
   double? fraction;
 
+  Future<void> resolveTranscript() async {
+    final sync = widget.transcriptSync!;
+    final remote = sync.conflict;
+    if (remote == null) return;
+    final here = sync.items;
+    final other = remote.items;
+    int i = 0;
+    while (i < here.length &&
+        i < other.length &&
+        mapEquals(here[i], other[i])) {
+      i++;
+    }
+    Widget sample(String label, List<Annotation> lines) => Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: 16),
+        FieldLabel('$label · ${lines.length}'),
+        Text(
+          i < lines.length
+              ? "${clipTime(lines[i]['ms'])}  ${lines[i]['name']}"
+              : 'Конец текста',
+          maxLines: 5,
+          overflow: TextOverflow.ellipsis,
+        ),
+      ],
+    );
+    final local = await panel<bool>(
+      context,
+      'Какой текст оставить?',
+      Builder(
+        builder: (ctx) => Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Text(
+              'Показано первое отличие. Выбранная версия заменит весь текст на ваших устройствах.',
+            ),
+            sample('На этом устройстве', here),
+            sample('На сервере', other),
+            const SizedBox(height: 20),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Оставить с этого устройства'),
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Взять с сервера'),
+            ),
+          ],
+        ),
+      ),
+      bottom: true,
+    );
+    if (local == null || !mounted) return;
+    if (sync.conflict != remote) {
+      return failure('Текст изменился. Сравните версии ещё раз.');
+    }
+    try {
+      await sync.resolve(remote, keepLocal: local);
+    } catch (_) {
+      failure('Не удалось сохранить выбор.');
+    }
+  }
+
   Future<void> correctCue(int index) async {
-    final original = transcript[index];
+    final before = transcript;
+    final baseVersion = widget.transcriptSync?.version;
+    final original = before[index];
     final id = widget.id;
     var draft = original['name'] as String;
     final value = await panel<String>(
@@ -306,15 +390,13 @@ class _RecordNotesState extends State<RecordNotes> {
       bottom: true,
     );
     if (!mounted || value == null || value == original['name']) return;
-    if (widget.id != id ||
-        index >= transcript.length ||
-        transcript[index] != original) {
+    if (widget.id != id || (baseVersion == null && transcript != before)) {
       return failure('Транскрипция изменилась. Откройте реплику ещё раз.');
     }
-    final rows = [...transcript];
+    final rows = [...before];
     rows[index] = {...original, 'name': value};
     try {
-      await saveTranscript(rows, replaceAll: false);
+      await saveTranscript(rows, replaceAll: false, baseVersion: baseVersion);
     } catch (_) {
       failure('Не удалось сохранить исправление.');
     }
@@ -323,8 +405,10 @@ class _RecordNotesState extends State<RecordNotes> {
   Future<void> saveTranscript(
     List<Annotation> rows, {
     bool replaceAll = true,
+    int? baseVersion,
   }) async {
     if (!mounted) return;
+    baseVersion ??= widget.transcriptSync?.version;
     if (replaceAll && transcript.isNotEmpty) {
       final confirmed = await panel<bool>(
         context,
@@ -338,6 +422,10 @@ class _RecordNotesState extends State<RecordNotes> {
         bottom: true,
       );
       if (confirmed != true || !mounted) return;
+    }
+    if (widget.transcriptSync case final sync?) {
+      await sync.save(rows, baseVersion: baseVersion);
+      return;
     }
     if (!await widget.prefs.setStringList(
       transcriptKey,
@@ -361,7 +449,7 @@ class _RecordNotesState extends State<RecordNotes> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 const Text(
-                  'Для русского языка нужна модель Whisper base. Она загрузится один раз с Hugging Face. Запись и текст останутся на этом Mac.',
+                  'Для русского языка нужна модель Whisper base. Она загрузится один раз с Hugging Face. Распознавание пройдёт на Mac. Текст синхронизируется через закрытый сервер между вашими устройствами.',
                 ),
                 const SizedBox(height: 16),
                 FilledButton(
@@ -543,6 +631,8 @@ class _RecordNotesState extends State<RecordNotes> {
   @override
   Widget build(BuildContext context) {
     final desktop = isDesktopPlatform(Theme.of(context).platform);
+    final sync = widget.transcriptSync;
+    final editable = speech == null && sync?.conflict == null;
     final visible = tab == 3
         ? transcript
         : items.where((e) => e['tab'] == tab).toList();
@@ -598,7 +688,7 @@ class _RecordNotesState extends State<RecordNotes> {
                   ),
                   if (tab == 3)
                     TextButton(
-                      onPressed: speech == null ? subtitles : null,
+                      onPressed: editable ? subtitles : null,
                       child: const Text('Импорт SRT/VTT'),
                     )
                   else
@@ -609,6 +699,27 @@ class _RecordNotesState extends State<RecordNotes> {
                     ),
                 ],
               ),
+              if (tab == 3 && sync != null && widget.readerNotes == null)
+                if (sync.conflict != null)
+                  Row(
+                    children: [
+                      const Expanded(child: Text('Есть две версии текста')),
+                      TextButton(
+                        onPressed: resolveTranscript,
+                        child: const Text('Сравнить'),
+                      ),
+                    ],
+                  )
+                else if (sync.pending)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      sync.tooLarge
+                          ? 'Текст сохранён здесь. Для синхронизации сократите его до 1 МиБ.'
+                          : 'Сохранено здесь. Ожидается синхронизация.',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ),
               if (tab == 3 &&
                   widget.readerNotes == null &&
                   widget.newSpeech != null) ...[
@@ -639,7 +750,7 @@ class _RecordNotesState extends State<RecordNotes> {
                     alignment: Alignment.centerLeft,
                     child: OutlinedButton.icon(
                       icon: const Icon(LucideIcons.audioLines, size: 16),
-                      onPressed: recognize,
+                      onPressed: editable ? recognize : null,
                       label: const Text('Распознать на Mac'),
                     ),
                   )
@@ -745,7 +856,7 @@ class _RecordNotesState extends State<RecordNotes> {
                     else if (tab == 3)
                       IconButton(
                         tooltip: 'Исправить реплику',
-                        onPressed: speech == null
+                        onPressed: editable
                             ? () => correctCue(index - 1)
                             : null,
                         icon: const Icon(LucideIcons.pencil, size: 16),
