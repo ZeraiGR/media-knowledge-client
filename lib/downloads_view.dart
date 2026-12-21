@@ -102,6 +102,31 @@ class _DownloadsView extends StatelessWidget {
     return '${(bytes / (1 << 30)).toStringAsFixed(2)} ГиБ';
   }
 
+  String removalDetails(OfflineCopy copy) {
+    final item = copy.entry;
+    final plan = library.learning;
+    final affected = [
+      if (copy.complete && !item.isPost)
+        for (final group in plan.collections.values)
+          if (group.ids.any(
+            (key) =>
+                key.startsWith('${item.id}:') && plan.clips.containsKey(key),
+          ))
+            '• ${group.name}',
+    ];
+    return [
+      '«${item.title}» · ${size(copy.received)}',
+      if (!copy.complete && !item.isPost)
+        'Скачанная часть будет удалена. В следующий раз запись придётся скачать заново.',
+      if (affected.isNotEmpty)
+        'В этих подборках для воспроизведения фрагментов записи понадобится сеть.\n${affected.join('\n')}',
+      if (item.isPost)
+        'Оригинал останется в медиатеке.'
+      else
+        'Оригинал, разметка и место в занятии сохранятся.',
+    ].join('\n\n');
+  }
+
   @override
   Widget build(BuildContext context) {
     final model = library.downloads;
@@ -187,7 +212,7 @@ class _DownloadsView extends StatelessWidget {
                         onPressed: () async {
                           if (await library.confirmRemoval(
                                 'Удалить с устройства?',
-                                '«${copy.entry.title}» исчезнет из скачанных. Оригинал в медиатеке и заметки сохранятся.',
+                                removalDetails(copy),
                                 'Удалить',
                               ) &&
                               context.mounted) {
