@@ -15,6 +15,7 @@ final origin = Uri.parse('https://example.org');
 class Server {
   int revision = 0;
   bool offline = false;
+  bool incomplete = false;
   Completer<void>? gate;
   final data = <String, dynamic>{
     'queue': <String>[],
@@ -64,6 +65,7 @@ class Server {
       case '/api/v1/plan':
         if (request.method == 'POST') {
           await gate?.future;
+          if (incomplete) return ok({'revision': revision});
           final value = jsonDecode(utf8.decode(request.bodyBytes));
           if (value['revision'] != revision) {
             return ok({...data, 'revision': revision}, 409);
@@ -369,6 +371,136 @@ void main() {
       expect(a.pending, isFalse);
     },
   );
+  test(
+    'Pending edits survive restart, exclude undo and clear only after acknowledgement',
+    () async {
+      final initial = await device();
+      final plan = LearningPlan(
+        initial.api,
+        initial.prefs,
+        titleFor: (id) => id == 'video' ? 'Базовый шаг' : null,
+      );
+      server.offline = true;
+      plan.toggle('post');
+      plan.toggle('post');
+      plan.toggle('video');
+      plan.assess('video:part', mastered: true);
+      final id = plan.createCollection(
+        'Разминка',
+        'video:part',
+        plan.clips['video:part']!,
+      );
+      plan.saveStep(id, 'video:part');
+      await plan.refresh();
+      final restored = LearningPlan(plan.api, plan.prefs);
+      expect(restored.edits.map((e) => e.title), [
+        'Базовый шаг',
+        'Первый поворот',
+        'Разминка',
+      ]);
+      expect(restored.edits.last.detail, contains('Первый поворот'));
+      expect(restored.edits[1].detail, 'Освоено');
+      server.offline = false;
+      server.gate = Completer<void>();
+      final sent = restored.refresh();
+      expect(restored.awaitingConfirmation, isTrue);
+      expect(restored.syncing, isTrue);
+      expect(restored.refresh(), same(sent));
+      restored.toggle('audio');
+      expect(restored.edits.length, 4);
+      server.gate!.complete();
+      await sent;
+      expect(restored.edits, isEmpty);
+      expect(restored.syncing, isFalse);
+      expect(restored.awaitingConfirmation, isFalse);
+      expect(LearningPlan(plan.api, plan.prefs).edits, isEmpty);
+      final second = await device();
+      expect(second.queue, ['video', 'audio']);
+      expect(second.history.keys, ['video:part']);
+      expect(second.collections[id]?.resume, 'video:part');
+    },
+  );
+
+  test(
+    'Waiting for annotation upload, reorder, rename, delete and resume are distinct',
+    () async {
+      final plan = await device();
+      const key = 'video:part';
+      final id = plan.createCollection('Шаги', key, plan.clips[key]!);
+      plan.toggle('video');
+      plan.toggle('audio');
+      await plan.refresh();
+      await plan.prefs.setString('study.notes.video', '{"base":[]}');
+      plan.move('audio', 'video');
+      plan.renameCollection(id, 'Повороты');
+      plan.saveStep(id, key);
+      await plan.refresh();
+      expect(plan.waitingForNotes, isTrue);
+      expect(plan.edits.map((e) => e.title), ['Очередь', 'Повороты']);
+      expect(plan.edits.last.detail, contains('Шаги'));
+      expect(plan.edits.last.detail, contains('Первый поворот'));
+      await plan.prefs.remove('study.notes.video');
+      await plan.refresh();
+      expect(plan.edits, isEmpty);
+      server.offline = true;
+      plan.deleteCollection(id);
+      await plan.refresh();
+      expect(plan.edits.single, (
+        title: 'Повороты',
+        detail: 'Подборка удалена',
+      ));
+    },
+  );
+
+  testWidgets(
+    'Offline plan details retry at 320dp stays open until confirmed',
+    (t) async {
+      t.view.physicalSize = const Size(320, 690);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.reset);
+      server.data['queue'] = ['video:part'];
+      SharedPreferences.setMockInitialValues({});
+      await t.pumpWidget(server.app(await SharedPreferences.getInstance()));
+      await t.pumpAndSettle();
+      Future<void> tap(String label) async {
+        await t.tap(find.text(label).first);
+        await t.pumpAndSettle();
+      }
+
+      await tap('Мой план');
+      server.offline = true;
+      await tap('Отметить пройденным');
+      await tap('Изменения ждут отправки');
+      expect(find.text('Освоено'), findsOneWidget);
+      expect(find.text('Первый поворот'), findsOneWidget);
+      await tap('Повторить отправку');
+      expect(find.text('Повторить отправку'), findsOneWidget);
+      expect(find.textContaining('Сервер не подтвердил'), findsOneWidget);
+      server.offline = false;
+      server.gate = Completer<void>();
+      await tap('Повторить отправку');
+      expect(find.text('Ждём подтверждения сервера.'), findsOneWidget);
+      expect(find.text('Освоено'), findsOneWidget);
+      server.gate!.complete();
+      await t.pumpAndSettle();
+      expect(find.text('План синхронизирован.'), findsOneWidget);
+      await tap('Готово');
+      expect(find.text('Изменения ждут отправки'), findsNothing);
+      expect(server.data['history'], contains('video:part'));
+    },
+  );
+
+  test('A revision without a plan cannot acknowledge a local edit', () async {
+    final plan = await device();
+    server.incomplete = true;
+    plan.toggle('audio');
+    await plan.refresh();
+    expect(plan.awaitingConfirmation, isTrue);
+    expect(plan.edits.single.detail, 'Добавлено в очередь');
+    server.incomplete = false;
+    await plan.refresh();
+    expect(plan.awaitingConfirmation, isFalse);
+  });
   test('An edit while the first write is in flight is preserved', () async {
     final plan = await device();
     server.gate = Completer<void>();

@@ -178,7 +178,13 @@ class _VideoLibraryState extends State<VideoLibrary>
     searchFocus.requestFocus();
   }
 
-  late final learning = LearningPlan(api, prefs);
+  late final learning = LearningPlan(
+    api,
+    prefs,
+    titleFor: (id) =>
+        videos.where((entry) => entry.id == id).firstOrNull?.title ??
+        downloads.copies[id]?.entry.title,
+  );
   bool managingFolders = false;
   bool settings = false, loading = true;
   Chat? selected;

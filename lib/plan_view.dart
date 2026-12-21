@@ -42,6 +42,191 @@ class _PlanAction extends StatelessWidget {
   }
 }
 
+class _PlanSyncNotice extends StatefulWidget {
+  const _PlanSyncNotice(this.model);
+  final LearningPlan model;
+
+  @override
+  State<_PlanSyncNotice> createState() => _PlanSyncNoticeState();
+}
+
+class _PlanSyncNoticeState extends State<_PlanSyncNotice> {
+  Timer? delay;
+  @override
+  void initState() {
+    super.initState();
+    // Fast online edits should not shift the plan under the user's finger.
+    if (widget.model.syncing && !widget.model.failed) {
+      delay = Timer(
+        const Duration(milliseconds: 450),
+        () => setState(() => delay = null),
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    delay?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final model = widget.model;
+    if (delay != null && model.syncing && !model.failed) {
+      return const SizedBox.shrink();
+    }
+    final busy = model.syncing && !model.waitingForNotes;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Material(
+        borderRadius: BorderRadius.circular(12),
+        color: Theme.of(
+          context,
+        ).colorScheme.surfaceContainerHighest.withValues(alpha: .5),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: () => panel<void>(
+            context,
+            'Синхронизация плана',
+            _PlanSyncDetails(model),
+            bottom: true,
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+            child: Row(
+              children: [
+                Icon(
+                  busy ? LucideIcons.refreshCw : LucideIcons.cloudUpload,
+                  size: 18,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    busy ? 'Синхронизация плана…' : 'Изменения ждут отправки',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w600,
+                      fontSize: 14,
+                    ),
+                  ),
+                ),
+                const Icon(LucideIcons.chevronRight, size: 18),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PlanSyncDetails extends StatefulWidget {
+  const _PlanSyncDetails(this.model);
+  final LearningPlan model;
+  @override
+  State<_PlanSyncDetails> createState() => _PlanSyncDetailsState();
+}
+
+class _PlanSyncDetailsState extends State<_PlanSyncDetails> {
+  LearningPlan get model => widget.model;
+  bool retried = false;
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: model,
+    builder: (ctx, _) {
+      final edits = model.edits;
+      final busy = model.syncing;
+      final done = !model.awaitingConfirmation;
+      final colors = Theme.of(ctx).colorScheme;
+      return Align(
+        heightFactor: 1,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 520),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Semantics(
+                liveRegion: true,
+                child: Text(
+                  done
+                      ? 'План синхронизирован.'
+                      : model.waitingForNotes
+                      ? 'Сначала нужно синхронизировать разметку записи. Отправим план после неё.'
+                      : busy
+                      ? 'Ждём подтверждения сервера.'
+                      : retried
+                      ? 'Сервер не подтвердил изменения. Они остались на устройстве. Проверьте подключение.'
+                      : 'Пока эти изменения есть только на устройстве. После подключения отправим их автоматически.',
+                  style: TextStyle(color: colors.onSurfaceVariant),
+                ),
+              ),
+              if (edits.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxHeight: MediaQuery.sizeOf(ctx).height * .42,
+                  ),
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    primary: false,
+                    padding: EdgeInsets.zero,
+                    itemCount: edits.length,
+                    separatorBuilder: (_, _) => const Divider(height: 1),
+                    itemBuilder: (_, index) {
+                      final edit = edits[index];
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              edit.title,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              edit.detail,
+                              style: TextStyle(
+                                color: colors.onSurfaceVariant,
+                                fontSize: 14,
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
+              const SizedBox(height: 20),
+              FilledButton(
+                onPressed: done
+                    ? () => Navigator.maybePop(ctx)
+                    : busy
+                    ? null
+                    : () {
+                        setState(() => retried = true);
+                        unawaited(model.refresh());
+                      },
+                child: Text(
+                  done
+                      ? 'Готово'
+                      : busy
+                      ? 'Синхронизируем…'
+                      : 'Повторить отправку',
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    },
+  );
+}
+
 class _PlanView extends StatelessWidget {
   _PlanView(this.library) {
     for (final copy in library.downloads.copies.values) {
@@ -155,22 +340,7 @@ class _PlanView extends StatelessWidget {
                   ],
                 ),
               ),
-              if (model.failed)
-                Row(
-                  children: [
-                    const Expanded(
-                      child: Text(
-                        'План сохранён на устройстве. Ждём синхронизации.',
-                        style: TextStyle(fontSize: 12),
-                      ),
-                    ),
-                    IconButton(
-                      onPressed: model.refresh,
-                      tooltip: 'Повторить синхронизацию',
-                      icon: const Icon(LucideIcons.refreshCw, size: 16),
-                    ),
-                  ],
-                ),
+              if (model.awaitingConfirmation) _PlanSyncNotice(model),
               if (!next)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 16),

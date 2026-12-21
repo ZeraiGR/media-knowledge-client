@@ -7,6 +7,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'library_api.dart';
 
+typedef PlanEdit = ({String title, String detail});
+
 typedef PlanRows = Map<String, Map<String, dynamic>>;
 PlanRows _rows(Map? rows) => (rows ?? {}).cast<String, Map<String, dynamic>>();
 
@@ -152,7 +154,7 @@ class _Progress {
 }
 
 class LearningPlan extends ChangeNotifier {
-  LearningPlan(this.api, this.prefs) {
+  LearningPlan(this.api, this.prefs, {this.titleFor}) {
     final raw = prefs.getString(_key);
     if (raw != null) {
       final data = jsonDecode(raw);
@@ -160,6 +162,8 @@ class LearningPlan extends ChangeNotifier {
       _base = _Progress.read(data['base']);
       _local = _Progress.read(data);
       clips = _rows(data['clips']);
+      final names = data['pendingNames'];
+      if (names is Map) _pendingNames.addAll(names.cast<String, String>());
     } else if (!prefs.containsKey('plan.migrated')) {
       _local = _Progress(
         (prefs.getStringList('plannedVideos') ?? []).toSet().toList(),
@@ -287,6 +291,99 @@ class LearningPlan extends ChangeNotifier {
       _change(_Progress(queue, history), groups: {...collections, c.id: c});
   PlanRows get history => _local.history;
   bool get pending => !_local.same(_base);
+  // Compare the unsent snapshot to the server revision, never to the last tap.
+  // Toggling a change back before a retry removes it from the summary.
+  List<PlanEdit> get edits {
+    final edits = <PlanEdit>[];
+    final before = _base.queue.toSet();
+    final after = queue.toSet();
+    for (final key in {
+      ...queue,
+      ...before,
+      ...history.keys,
+      ..._base.history.keys,
+    }) {
+      final old = _base.history[key], current = history[key];
+      final details = <String>[];
+      if (!mapEquals(old, current)) {
+        details.add(
+          current == null
+              ? 'Удалена отметка о прохождении'
+              : old != null
+              ? 'Отмечено повторение'
+              : key.contains(':')
+              ? 'Освоено'
+              : 'Пройдено',
+        );
+      }
+      if (!before.contains(key) && after.contains(key)) {
+        details.add(
+          key.contains(':') ? 'Повторить сегодня' : 'Добавлено в очередь',
+        );
+      } else if (before.contains(key) &&
+          !after.contains(key) &&
+          details.isEmpty) {
+        details.add('Убрано из очереди');
+      }
+      if (details.isNotEmpty) {
+        edits.add((title: _title(key), detail: details.join(' · ')));
+      }
+    }
+    if (!listEquals(
+      _base.queue.where(after.contains).toList(),
+      queue.where(before.contains).toList(),
+    )) {
+      edits.add((title: 'Очередь', detail: 'Изменён порядок материалов'));
+    }
+    for (final id in {...collections.keys, ..._base.collections.keys}) {
+      final prev = _base.collections[id], group = collections[id];
+      final details = <String>[];
+      if (group == null) {
+        details.add('Подборка удалена');
+      } else {
+        if (prev == null) {
+          details.add('Новая подборка');
+        } else {
+          if (group.name != prev.name) {
+            details.add('Переименовано из «${prev.name}»');
+          }
+          if (!listEquals(group.ids, prev.ids)) {
+            details.add('Изменены фрагменты или их порядок');
+          }
+        }
+        if (group.resume != (prev?.resume ?? '')) {
+          details.add(
+            group.resume.isEmpty
+                ? 'Сброшено продолжение'
+                : 'Продолжить с «${_title(group.resume)}»',
+          );
+        }
+      }
+      if (details.isNotEmpty) {
+        edits.add((
+          title: group?.name ?? prev!.name,
+          detail: details.join(' · '),
+        ));
+      }
+    }
+    return edits;
+  }
+
+  String _title(String key) {
+    final clip = clips[key]?['name'];
+    if (clip is String && clip.isNotEmpty) return clip;
+    return titleFor?.call(key) ??
+        _pendingNames[key] ??
+        (key.contains(':') ? 'Фрагмент' : 'Материал');
+  }
+
+  bool get syncing => _request != null;
+  bool get awaitingConfirmation => pending || _writing;
+  bool waitingForNotes = false;
+  bool _writing = false;
+  final String? Function(String key)? titleFor;
+  final _pendingNames = <String, String>{};
+
   bool failed = false, _closed = false;
   Future<void>? _request;
   int last(String id) =>
@@ -356,6 +453,20 @@ class LearningPlan extends ChangeNotifier {
   }
 
   void _save() {
+    // Only keep names needed for offline summaries, scoped to this server.
+    final previous = _base.queue.toSet(), next = queue.toSet();
+    final keys = <String>{
+      ...previous.difference(next),
+      ...next.difference(previous),
+      for (final key in {...history.keys, ..._base.history.keys})
+        if (!mapEquals(history[key], _base.history[key])) key,
+    };
+    _pendingNames.removeWhere((key, _) => !keys.contains(key));
+    for (final key in keys) {
+      if (key.contains(':')) continue;
+      final name = titleFor?.call(key);
+      if (name != null) _pendingNames[key] = name;
+    }
     prefs.setString(
       _key,
       jsonEncode({
@@ -363,6 +474,7 @@ class LearningPlan extends ChangeNotifier {
         'revision': _revision,
         'base': _base.toJson(),
         'clips': clips,
+        if (_pendingNames.isNotEmpty) 'pendingNames': _pendingNames,
       }),
     );
     if (prefs.getString('plan.migrated') == api.origin.origin) {
@@ -379,8 +491,19 @@ class LearningPlan extends ChangeNotifier {
     return raw != null && jsonDecode(raw)['base'] != null;
   }
 
-  Future<void> refresh() =>
-      _request ??= _sync().whenComplete(() => _request = null);
+  Future<void> refresh() {
+    if (_closed) return Future.value();
+    final current = _request;
+    if (current != null) return current;
+    final startPending = pending;
+    final request = _request = _sync().whenComplete(() {
+      _request = null;
+      _writing = false;
+      if (!_closed && (pending || startPending)) notifyListeners();
+    });
+    if (startPending) notifyListeners();
+    return request;
+  }
 
   Future<void> _sync() async {
     final previous = failed;
@@ -388,10 +511,13 @@ class LearningPlan extends ChangeNotifier {
       for (var attempt = 0; attempt < 4 && !_closed; attempt++) {
         final sent = _local;
         final write = _revision != null && pending;
-        if (write && _references.any(_waitingForNotes)) break;
+        waitingForNotes = write && _references.any(_waitingForNotes);
+        if (waitingForNotes) break;
+        _writing = write;
         final response = write
             ? await api.plan(data: {'revision': _revision!, ...sent.toJson()})
             : await api.plan(since: _revision);
+        _writing = false;
         if (_closed) return;
         if (response['revision'] is! int) {
           throw const FormatException('Missing plan revision');
