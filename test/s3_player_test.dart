@@ -6,6 +6,8 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:media_knowledge/library.dart';
+import 'package:media_knowledge/learning_plan.dart';
+import 'package:media_knowledge/library_api.dart' show LibraryApi;
 import 'package:media_knowledge/record_links.dart';
 import 'package:media_knowledge/invitations.dart';
 import 'package:flutter/material.dart';
@@ -153,6 +155,84 @@ void main() {
     },
   );
 
+  testWidgets(
+    'Narrow practice layout fits the title and keeps pause when the sheet closes',
+    (t) async {
+      t.view.devicePixelRatio = 1;
+      t.view.physicalSize = const Size(320, 690);
+      addTearDown(t.view.resetPhysicalSize);
+      addTearDown(t.view.resetDevicePixelRatio);
+      const title = 'Поворот в паре и смена направления';
+      await startLesson(t, [localClip(title, 3000, 6000)]);
+      expect(t.getSize(find.text(title)).width, greaterThan(180));
+      await t.tap(find.byTooltip('Пауза'));
+      await t.pump();
+      await t.tap(find.text('Повторы'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('3'));
+      await t.pumpAndSettle();
+      await t.tap(find.byTooltip('Закрыть'));
+      await t.pumpAndSettle();
+      expect(player.playing, isFalse);
+      expect(find.text('Проход 1 из 3'), findsNothing);
+      expect(t.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Finishing offline keeps the primary button fixed while grading on a narrow phone',
+    (t) async {
+      t.view.devicePixelRatio = 1;
+      t.view.physicalSize = const Size(320, 690);
+      addTearDown(t.view.resetPhysicalSize);
+      addTearDown(t.view.resetDevicePixelRatio);
+      const key = 'video:part';
+      final plan = LearningPlan(
+        LibraryApi(
+          Uri.https('example.org'),
+          MockClient((_) async => http.Response('', 503)),
+        ),
+        await SharedPreferences.getInstance(),
+      );
+      plan.clips[key] = {
+        'ms': 3000,
+        'end': 6000,
+        'name': 'Поворот',
+        'id': 'part',
+        'tab': 2,
+      };
+      addTearDown(plan.dispose);
+      await t.pumpWidget(
+        MaterialApp(
+          theme: mediaTheme(Brightness.dark),
+          home: CollectionPlayer(
+            title: 'Свет и звук',
+            items: [localClip(key, 3000, 6000)],
+            plan: plan,
+          ),
+        ),
+      );
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 200));
+      await reach(t, 6100);
+      await t.pumpAndSettle();
+      expect(plan.history, isEmpty);
+      final done = find.text('Готово');
+      final before = t.getCenter(done);
+      await t.tap(find.text('Повторить'));
+      await t.pumpAndSettle();
+      expect(plan.today, [key]);
+      expect(find.textContaining('Ждём синхронизации'), findsOneWidget);
+      expect(t.getCenter(done), before);
+      await t.tap(find.text('Освоено'));
+      await t.pumpAndSettle();
+      expect(plan.today, isEmpty);
+      expect(plan.history.keys, [key]);
+      expect(t.getCenter(done), before);
+      expect(t.takeException(), isNull);
+    },
+  );
+
   for (final cancel in [false, true]) {
     testWidgets('Three passes and a five second break, cancel=$cancel', (
       t,
@@ -161,12 +241,14 @@ void main() {
         localClip('A', 3000, 6000),
         localClip('B', 8000, 16000),
       ]);
-      for (final choice in ['Проходов · 3', 'Пауза · 5 с']) {
-        await t.tap(find.byTooltip('Повторы фрагмента'));
-        await t.pumpAndSettle();
+      await t.tap(find.byTooltip('Повторы фрагмента'));
+      await t.pumpAndSettle();
+      expect(player.playing, isFalse);
+      for (final choice in ['3', '5 с', 'Применить']) {
         await t.tap(find.text(choice));
         await t.pumpAndSettle();
       }
+      expect(player.playing, isTrue);
       for (var i = 1; i <= 2; i++) {
         await reach(t, 6100);
         expect(player.playing, isFalse);

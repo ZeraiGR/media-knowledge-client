@@ -340,6 +340,32 @@ class _CollectionPlayerState extends State<CollectionPlayer> {
     if (finished && plan != null) {
       return Scaffold(
         appBar: AppBar(title: const Text('Занятие завершено')),
+        bottomNavigationBar: SafeArea(
+          top: false,
+          child: Center(
+            heightFactor: 1,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 640),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    FilledButton(
+                      onPressed: () => Navigator.maybePop(context),
+                      child: const Text('Готово'),
+                    ),
+                    TextButton(
+                      onPressed: () => select(0),
+                      child: const Text('Начать сначала'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
         body: SafeArea(
           child: Center(
             child: ConstrainedBox(
@@ -355,8 +381,16 @@ class _CollectionPlayerState extends State<CollectionPlayer> {
                     ),
                     const SizedBox(height: 8),
                     const Text(
-                      'Выберите, что повторить сегодня. Остальные отметки можно оставить как есть.',
+                      '«Повторить» добавит фрагмент в план на сегодня.',
                     ),
+                    if (plan.pending)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 10),
+                        child: Text(
+                          'План на устройстве. Ждём синхронизации.',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ),
                     for (final item in widget.items)
                       if (plan.clips.containsKey(item.key)) ...[
                         const Divider(height: 28),
@@ -368,6 +402,7 @@ class _CollectionPlayerState extends State<CollectionPlayer> {
                           spacing: 8,
                           children: [
                             ChoiceChip(
+                              showCheckmark: false,
                               label: const Text('Освоено'),
                               selected:
                                   plan.history.containsKey(item.key) &&
@@ -376,6 +411,7 @@ class _CollectionPlayerState extends State<CollectionPlayer> {
                                   plan.assess(item.key, mastered: true),
                             ),
                             ChoiceChip(
+                              showCheckmark: false,
                               label: const Text('Повторить'),
                               selected: plan.queue.contains(item.key),
                               onSelected: (_) =>
@@ -384,17 +420,6 @@ class _CollectionPlayerState extends State<CollectionPlayer> {
                           ],
                         ),
                       ],
-                    const SizedBox(height: 20),
-                    if (plan.pending)
-                      const Text('Отметки на устройстве. Ждём синхронизации.'),
-                    FilledButton(
-                      onPressed: () => Navigator.maybePop(context),
-                      child: const Text('Готово'),
-                    ),
-                    TextButton(
-                      onPressed: () => select(0),
-                      child: const Text('Начать сначала'),
-                    ),
                   ],
                 ),
               ),
@@ -673,64 +698,165 @@ class _SharedPlayerState extends State<_SharedPlayer> with RouteAware {
     unawaited(view.bars(view.full));
   }
 
-  List<Widget> tools(_PracticeView view) => [
-    PopupMenuButton<int>(
-      tooltip: 'Повторы фрагмента',
-      icon: const Icon(Icons.repeat_one),
-      onSelected: (choice) {
-        cancelCount();
-        setState(() {
-          if (choice > 0) {
-            view.passes = choice;
-          } else {
-            view.pauseSeconds = -choice;
-          }
-        });
-      },
-      itemBuilder: (_) => [
-        for (final n in [1, 2, 3, 5, 10])
-          CheckedPopupMenuItem(
-            value: n,
-            checked: view.passes == n,
-            child: Text(n == 1 ? 'Один проход' : 'Проходов · $n'),
+  bool get compact => MediaQuery.sizeOf(context).width < 620 && !full;
+
+  String rate(double speed) =>
+      '${speed.toString().replaceFirst(RegExp(r'\.0$'), '').replaceAll(".", ",")}×';
+
+  Future<void> configurePractice(
+    _PracticeView view, {
+    bool speed = false,
+  }) async {
+    final p = player!;
+    if (stopping || seconds > 0 || failed) return;
+    final wasPlaying = p.value.isPlaying;
+    try {
+      if (wasPlaying) await p.pause();
+      if (!mounted) return;
+      if (speed) {
+        final selected = await panel<double>(
+          context,
+          'Скорость занятия',
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              for (final value in [0.5, 0.75, 1.0, 1.25, 1.5, 2.0])
+                ChoiceChip(
+                  label: Text(rate(value)),
+                  selected: view.speed == value,
+                  showCheckmark: false,
+                  onSelected: (_) => Navigator.pop(context, value),
+                ),
+            ],
           ),
-        const PopupMenuDivider(),
-        for (final n in [0, 2, 5, 10])
-          CheckedPopupMenuItem(
-            value: -n,
-            checked: view.pauseSeconds == n,
-            child: Text(n == 0 ? 'Без паузы' : 'Пауза · $n с'),
-          ),
-      ],
-    ),
-    PopupMenuButton<double>(
-      tooltip: 'Скорость занятия',
-      initialValue: view.speed,
-      itemBuilder: (_) => [
-        for (final speed in [0.5, 0.75, 1.0, 1.25, 1.5, 2.0])
-          PopupMenuItem(
-            value: speed,
-            child: Text('${speed.toString().replaceAll(".", ",")}×'),
-          ),
-      ],
-      onSelected: (speed) async {
-        final p = player!;
-        try {
-          await p.setPlaybackSpeed(speed);
-          if (mounted) setState(() => view.speed = speed);
-        } on Object {
-          if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content: Text('Скорость недоступна на этом устройстве.'),
-              ),
-            );
-          }
+          bottom: true,
+        );
+        if (mounted && selected != null) {
+          await p.setPlaybackSpeed(selected);
+          if (mounted) setState(() => view.speed = selected);
         }
-      },
-      child: Padding(
-        padding: const EdgeInsets.all(10),
-        child: Text('${view.speed.toString().replaceAll(".", ",")}×'),
+      } else {
+        int count = view.passes, delay = view.pauseSeconds;
+        final applied = await panel<bool>(
+          context,
+          'Повторы фрагмента',
+          StatefulBuilder(
+            builder: (ctx, update) => Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text('Сколько раз проиграть'),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  children: [
+                    for (final value in [1, 2, 3, 5, 10])
+                      ChoiceChip(
+                        label: Text('$value'),
+                        showCheckmark: false,
+                        selected: count == value,
+                        onSelected: (_) => update(() => count = value),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                const Text('Пауза между повторами'),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  children: [
+                    for (final value in [0, 2, 5, 10])
+                      ChoiceChip(
+                        label: Text(value == 0 ? 'Нет' : '$value с'),
+                        showCheckmark: false,
+                        selected: (count == 1 ? 0 : delay) == value,
+                        onSelected: count == 1
+                            ? null
+                            : (_) => update(() => delay = value),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                Text(
+                  count == 1
+                      ? 'После фрагмента плеер перейдёт дальше.'
+                      : 'Всего проходов · $count. Паузы только между ними.',
+                  style: Theme.of(ctx).textTheme.bodySmall,
+                ),
+                const SizedBox(height: 18),
+                FilledButton(
+                  onPressed: () => Navigator.pop(ctx, true),
+                  child: const Text('Применить'),
+                ),
+              ],
+            ),
+          ),
+          bottom: true,
+        );
+        if (mounted && applied == true) {
+          setState(() {
+            if (view.passes != count) pass = 1;
+            view.passes = count;
+            view.pauseSeconds = delay;
+          });
+        }
+      }
+    } on Object {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Не удалось изменить настройки занятия.'),
+          ),
+        );
+      }
+    } finally {
+      if (mounted && wasPlaying && ModalRoute.isCurrentOf(context) == true) {
+        try {
+          await p.play();
+        } on Object {
+          if (mounted) setState(() => failed = true);
+        }
+      }
+    }
+  }
+
+  Widget fullButton() => IconButton(
+    tooltip: full ? 'Выйти из полноэкранного режима' : 'На весь экран',
+    icon: Icon(full ? Icons.fullscreen_exit : Icons.fullscreen),
+    onPressed: fullscreen,
+  );
+
+  List<Widget> tools(_PracticeView view) => [
+    if (compact)
+      TextButton.icon(
+        onPressed: () => configurePractice(view),
+        icon: const Icon(Icons.repeat_one, size: 19),
+        label: const Text('Повторы'),
+        style: TextButton.styleFrom(
+          foregroundColor: view.passes > 1
+              ? const Color(0xffffbe60)
+              : Colors.white,
+        ),
+      )
+    else
+      IconButton(
+        tooltip: 'Повторы фрагмента',
+        icon: Icon(
+          Icons.repeat_one,
+          color: view.passes > 1 ? const Color(0xffffbe60) : null,
+        ),
+        onPressed: () => configurePractice(view),
+      ),
+    Tooltip(
+      message: 'Скорость занятия',
+      child: TextButton(
+        style: TextButton.styleFrom(
+          foregroundColor: full || compact
+              ? Colors.white
+              : Theme.of(context).colorScheme.onSurface,
+        ),
+        onPressed: () => configurePractice(view, speed: true),
+        child: Text(rate(view.speed)),
       ),
     ),
     if (widget.format == 'mp4')
@@ -738,15 +864,15 @@ class _SharedPlayerState extends State<_SharedPlayer> with RouteAware {
         tooltip: view.mirror ? 'Убрать отражение' : 'Отразить видео',
         icon: Icon(
           Icons.flip,
-          color: view.mirror ? const Color(0xffffbe60) : null,
+          color: view.mirror
+              ? const Color(0xffffbe60)
+              : compact || full
+              ? Colors.white
+              : null,
         ),
         onPressed: () => setState(() => view.mirror = !view.mirror),
       ),
-    IconButton(
-      tooltip: full ? 'Выйти из полноэкранного режима' : 'На весь экран',
-      icon: Icon(full ? Icons.fullscreen_exit : Icons.fullscreen),
-      onPressed: fullscreen,
-    ),
+    if (!compact) fullButton(),
   ];
 
   @override
@@ -768,9 +894,17 @@ class _SharedPlayerState extends State<_SharedPlayer> with RouteAware {
           appBar: !visible || full
               ? null
               : AppBar(
-                  title: Text(widget.title, overflow: TextOverflow.ellipsis),
+                  titleSpacing: widget.view != null ? 4 : null,
+                  title: Text(
+                    widget.title,
+                    maxLines: widget.view != null ? 2 : 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                   actions: [
-                    if (ready && widget.view != null) ...tools(widget.view!),
+                    if (widget.view != null && compact)
+                      fullButton()
+                    else if (ready && widget.view != null)
+                      ...tools(widget.view!),
                   ],
                 ),
           bottomNavigationBar: visible && !full ? widget.navigation : null,
@@ -899,6 +1033,11 @@ class _SharedPlayerState extends State<_SharedPlayer> with RouteAware {
                       final controls = Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
+                          if (widget.view != null && compact)
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: tools(widget.view!),
+                            ),
                           if ((widget.view?.passes ?? 1) > 1)
                             Text(
                               'Проход $pass из ${widget.view!.passes}',
