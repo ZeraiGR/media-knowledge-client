@@ -165,50 +165,68 @@ Future<void> showSharing(
                 child: Text(feedback!, semanticsLabel: feedback),
               ),
             const SizedBox(height: 18),
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton(
-                    onPressed: () async {
-                      try {
-                        await Clipboard.setData(ClipboardData(text: text));
-                        if (!ctx.mounted) return;
-                        reset?.cancel();
-                        update(() => feedback = 'Ссылка скопирована');
-                        reset = Timer(const Duration(seconds: 3), () {
-                          if (ctx.mounted) update(() => feedback = null);
-                        });
-                      } catch (_) {
-                        if (ctx.mounted) {
-                          update(
-                            () => feedback =
-                                'Выделите ссылку и скопируйте вручную.',
-                          );
-                        }
-                      }
-                    },
-                    child: const Text('Копировать'),
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final copy = OutlinedButton(
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
                   ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: FilledButton(
-                    onPressed: () async {
-                      try {
-                        await linkChannel.invokeMethod<void>('share', text);
-                      } catch (_) {
-                        if (ctx.mounted) {
-                          update(
-                            () => feedback =
-                                'Меню отправки недоступно. Скопируйте ссылку.',
-                          );
-                        }
+                  onPressed: () async {
+                    try {
+                      await Clipboard.setData(ClipboardData(text: text));
+                      if (!ctx.mounted) return;
+                      reset?.cancel();
+                      update(() => feedback = 'Ссылка скопирована');
+                      reset = Timer(const Duration(seconds: 3), () {
+                        if (ctx.mounted) update(() => feedback = null);
+                      });
+                    } catch (_) {
+                      if (ctx.mounted) {
+                        update(
+                          () => feedback =
+                              'Выделите ссылку и скопируйте вручную.',
+                        );
                       }
-                    },
-                    child: const Text('Поделиться'),
+                    }
+                  },
+                  child: const Text('Копировать', textAlign: TextAlign.center),
+                );
+                final share = FilledButton(
+                  style: FilledButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
                   ),
-                ),
-              ],
+                  onPressed: () async {
+                    try {
+                      await linkChannel.invokeMethod<void>('share', text);
+                    } catch (_) {
+                      if (ctx.mounted) {
+                        update(
+                          () => feedback =
+                              'Меню отправки недоступно. Скопируйте ссылку.',
+                        );
+                      }
+                    }
+                  },
+                  child: const Text('Поделиться', textAlign: TextAlign.center),
+                );
+                final textSize = MediaQuery.textScalerOf(context).scale(14);
+                if (constraints.maxWidth < 18 * textSize) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [copy, const SizedBox(height: 10), share],
+                  );
+                }
+                return IntrinsicHeight(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Expanded(child: copy),
+                      const SizedBox(width: 10),
+                      Expanded(child: share),
+                    ],
+                  ),
+                );
+              },
             ),
           ],
         );

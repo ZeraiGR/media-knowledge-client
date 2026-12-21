@@ -15,6 +15,10 @@ ThemeData mediaTheme(Brightness brightness) {
     borderRadius: BorderRadius.circular(10),
     borderSide: BorderSide(color: line),
   );
+  const buttonShape = RoundedRectangleBorder(
+    borderRadius: BorderRadius.all(Radius.circular(8)),
+  );
+  const buttonSize = Size(0, 44);
   return ThemeData(
     brightness: brightness,
     scaffoldBackgroundColor: surface,
@@ -52,14 +56,22 @@ ThemeData mediaTheme(Brightness brightness) {
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
         backgroundColor: const Color(0xffffbe60),
         foregroundColor: Colors.black,
-        minimumSize: const Size(0, 44),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+        minimumSize: buttonSize,
+        shape: buttonShape,
+      ),
+    ),
+    outlinedButtonTheme: OutlinedButtonThemeData(
+      style: OutlinedButton.styleFrom(
+        minimumSize: buttonSize,
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        shape: buttonShape,
       ),
     ),
     textButtonTheme: TextButtonThemeData(
       style: TextButton.styleFrom(
         foregroundColor: ink,
-        minimumSize: const Size(0, 44),
+        minimumSize: buttonSize,
+        shape: buttonShape,
         padding: const EdgeInsets.symmetric(horizontal: 8),
       ),
     ),

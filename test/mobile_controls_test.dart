@@ -3,9 +3,75 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:media_knowledge/design.dart';
 import 'package:media_knowledge/record_form.dart';
 import 'package:media_knowledge/settings.dart';
+import 'package:media_knowledge/record_links.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   for (final theme in Brightness.values) {
+    for (final scale in [1.0, 1.6]) {
+      testWidgets('Share actions use matching rectangles in $theme at $scale', (
+        tester,
+      ) async {
+        tester.view.physicalSize = const Size(320, 690);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        SharedPreferences.setMockInitialValues({});
+        final prefs = await SharedPreferences.getInstance();
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: mediaTheme(theme),
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(
+                context,
+              ).copyWith(textScaler: TextScaler.linear(scale)),
+              child: child!,
+            ),
+            home: Scaffold(
+              body: Builder(
+                builder: (context) => TextButton(
+                  onPressed: () => showSharing(
+                    context,
+                    id: 'abc',
+                    title: 'Связки',
+                    prefs: prefs,
+                    playback: () async => '',
+                  ),
+                  child: const Text('Открыть'),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.text('Открыть'));
+        await tester.pumpAndSettle();
+        Finder surface(Type type) => find.descendant(
+          of: find.byType(type),
+          matching: find.byType(Material),
+        );
+        final copy = surface(OutlinedButton);
+        final share = surface(FilledButton);
+        for (final action in [copy, share]) {
+          final shape = tester.widget<Material>(action).shape;
+          expect(shape, isA<RoundedRectangleBorder>());
+          expect(
+            (shape as RoundedRectangleBorder).borderRadius,
+            BorderRadius.circular(8),
+          );
+        }
+        final first = tester.getRect(copy), second = tester.getRect(share);
+        expect(first.size, second.size);
+        expect(first.height, greaterThanOrEqualTo(44));
+        if (scale == 1) {
+          expect(first.top, second.top);
+          expect(first.right, lessThan(second.left));
+        } else {
+          expect(first.left, second.left);
+          expect(first.bottom, lessThan(second.top));
+        }
+        expect(tester.takeException(), isNull);
+      });
+    }
+
     testWidgets('Compact download action and upload progress in $theme', (
       tester,
     ) async {
