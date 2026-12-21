@@ -7,6 +7,7 @@ import 'package:media_knowledge/library_api.dart';
 import 'package:media_knowledge/offline_library.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   const id = 'aa0000000000000000000000000000bb';
   const video = VideoEntry(id, 'Занятие', 6);
   late Directory dir;
@@ -53,6 +54,74 @@ void main() {
     addTearDown(model.dispose);
     return model;
   }
+
+  void reportSpace(int? bytes) {
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(OfflineLibrary.channel, (call) async {
+      expect(call.method, 'free');
+      return bytes;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(OfflineLibrary.channel, null),
+    );
+  }
+
+  test(
+    'Check capacity at confirmation before a playback request or file write',
+    () async {
+      final store = await device();
+      reportSpace(10);
+      expect(await store.spaceFor(video), (remaining: 6, free: 10));
+      expect(store.copies, isEmpty);
+      reportSpace(5);
+      await store.download(video);
+      final copy = store.copies[id]!;
+      expect(copy.error, contains('Недостаточно места'));
+      expect(copy.busy, isFalse);
+      expect(requests, isEmpty);
+      expect(await copy.metadata.exists(), isFalse);
+      expect(await copy.part.exists(), isFalse);
+      reportSpace(6);
+      await store.download(video);
+      expect(store.local(id), isNotNull);
+    },
+  );
+
+  test(
+    'Partial file length determines shortage and Range, even after a disk change',
+    () async {
+      final store = await device();
+      reportSpace(0);
+      await store.download(video);
+      final copy = store.copies[id]!;
+      await copy.part.writeAsBytes([1, 2, 3]);
+      reportSpace(2);
+      expect(await store.spaceFor(video), (remaining: 3, free: 2));
+      await store.download(video);
+      expect(requests, isEmpty);
+      expect(await copy.part.readAsBytes(), [1, 2, 3]);
+      reportSpace(3);
+      storage = (_) => http.Response.bytes(
+        [4, 5, 6],
+        206,
+        headers: {'content-range': 'bytes 3-5/6'},
+      );
+      await store.download(video);
+      expect(requests.last.headers['Range'], 'bytes=3-');
+      expect(await store.local(id)!.readAsBytes(), [1, 2, 3, 4, 5, 6]);
+    },
+  );
+
+  test('A capacity API failure allows an explicit download', () async {
+    final store = await device();
+    reportSpace(-1);
+    expect((await store.spaceFor(video)).free, isNull);
+    reportSpace(null);
+    expect((await store.spaceFor(video)).free, isNull);
+    await store.download(video);
+    expect(store.local(id), isNotNull);
+  });
 
   test('Network retry refreshes the link and uses one copy', () async {
     final device1 = await device();
@@ -115,6 +184,8 @@ void main() {
     final restored = await device();
     expect(restored.local(id), isNull);
     expect(restored.copies[id]!.received, offset);
+    reportSpace(3);
+    expect(await restored.spaceFor(entry), (remaining: 3, free: 3));
     storage = (_) => http.Response.bytes(
       [1, 2, 3],
       206,

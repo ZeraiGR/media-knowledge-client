@@ -1,5 +1,96 @@
 part of 'library.dart';
 
+class DownloadPrompt extends StatelessWidget {
+  const DownloadPrompt(
+    this.item,
+    this.remaining,
+    this.free, {
+    required this.hasCopies,
+    this.fromDownloads = false,
+    super.key,
+  });
+  final VideoEntry item;
+  final int remaining;
+  final int? free;
+  final bool hasCopies;
+  final bool fromDownloads;
+
+  @override
+  Widget build(BuildContext context) {
+    final after = free == null ? null : free! - remaining;
+    final short = after != null && after < 0;
+    final resume = remaining < item.bytes;
+    final blockedAction = fromDownloads
+        ? 'К скачанным'
+        : hasCopies
+        ? 'Открыть скачанные'
+        : 'Понятно';
+    final shortageHint = hasCopies
+        ? 'Освободите место и повторите попытку. Если удалить скачанные копии, оригиналы останутся в медиатеке.'
+        : 'Освободите место на устройстве и повторите попытку.';
+    Widget row(String label, int bytes, {bool highlight = false}) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        spacing: 10,
+        runSpacing: 4,
+        children: [
+          Text(label),
+          Text(
+            _DownloadsView.size(bytes),
+            style: TextStyle(
+              fontWeight: FontWeight.w600,
+              color: highlight ? Theme.of(context).colorScheme.error : null,
+            ),
+          ),
+        ],
+      ),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          item.title,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: Theme.of(context).textTheme.titleMedium,
+        ),
+        const SizedBox(height: 12),
+        row('Размер записи', item.bytes),
+        if (resume) row('Осталось скачать', remaining),
+        if (after != null) ...[
+          row('Свободно сейчас', free!),
+          const Divider(height: 18),
+          if (short)
+            row('Не хватает', -after, highlight: true)
+          else
+            row('Останется примерно', after),
+        ],
+        if (after == null || short)
+          Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: Text(
+              short
+                  ? shortageHint
+                  : 'Не удалось узнать, сколько места свободно. Проверьте память устройства перед скачиванием.',
+            ),
+          ),
+        const SizedBox(height: 20),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, !short),
+          child: Text(
+            short
+                ? blockedAction
+                : resume
+                ? 'Продолжить'
+                : 'Скачать',
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 class _DownloadsView extends StatelessWidget {
   const _DownloadsView(this.library);
   final _VideoLibraryState library;
@@ -85,7 +176,10 @@ class _DownloadsView extends StatelessWidget {
                         ),
                         onPressed: copy.complete
                             ? () => Navigator.pop(context, copy)
-                            : () => model.download(copy.entry),
+                            : () => library.downloadEntry(
+                                copy.entry,
+                                fromDownloads: true,
+                              ),
                       ),
                       IconButton(
                         tooltip: 'Удалить с устройства',

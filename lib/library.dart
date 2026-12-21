@@ -1379,10 +1379,57 @@ class _VideoLibraryState extends State<VideoLibrary>
     return visible;
   }
 
-  void downloadEntry(VideoEntry item) {
+  Future<void> downloadEntry(
+    VideoEntry item, {
+    bool fromDownloads = false,
+  }) async {
+    if (!item.isPost) {
+      await downloads.ready;
+      if (!mounted) return;
+      if (downloads.error != null) {
+        if (!fromDownloads) await showDownloads();
+        return;
+      }
+      try {
+        final space = await downloads.spaceFor(item);
+        if (!mounted) return;
+        final resume = space.remaining < item.bytes;
+        final hasCopies = downloads.copies.values.any((c) => c.received > 0);
+        final proceed = await panel<bool>(
+          context,
+          resume ? 'Продолжить скачивание?' : 'Скачать на устройство?',
+          DownloadPrompt(
+            item,
+            space.remaining,
+            space.free,
+            hasCopies: hasCopies,
+            fromDownloads: fromDownloads,
+          ),
+          bottom: true,
+        );
+        if (!mounted) return;
+        if (proceed != true) {
+          if (proceed == false && !fromDownloads && hasCopies) {
+            await showDownloads();
+          }
+          return;
+        }
+      } on FileSystemException {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Не удалось открыть хранилище устройства.'),
+            ),
+          );
+        }
+        return;
+      }
+    }
     unawaited(downloads.download(item));
-    if (!item.isPost) unawaited(study(item).refresh(open: true));
-    showDownloads();
+    if (!item.isPost && !fromDownloads) {
+      unawaited(study(item).refresh(open: true));
+    }
+    if (!fromDownloads) await showDownloads();
   }
 
   Future<void> openDownloaded(OfflineCopy copy) async {

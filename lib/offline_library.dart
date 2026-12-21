@@ -140,6 +140,35 @@ class OfflineLibrary extends ChangeNotifier {
     return (missing: missing, total: total, remaining: remaining);
   }
 
+  Future<int?> _available() async {
+    try {
+      final value = await channel.invokeMethod<int>('free', _root.path);
+      return value != null && value >= 0 ? value : null;
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      return null;
+    }
+  }
+
+  Future<int> _offset(OfflineCopy copy) async {
+    final part = copy.part;
+    final length = await part.exists() ? await part.length() : 0;
+    return length < copy.entry.bytes ? length : 0;
+  }
+
+  Future<({int remaining, int? free})> spaceFor(VideoEntry entry) async {
+    await ready;
+    await _root.create(recursive: true);
+    final copy = copies[entry.id] ?? _copy(entry);
+    final remaining = copy == null
+        ? entry.bytes
+        : copy.complete
+        ? 0
+        : copy.entry.bytes - await _offset(copy);
+    return (remaining: remaining, free: await _available());
+  }
+
   void pauseGroup() {
     _paused = true;
     copies[_current]?.pause();
@@ -159,17 +188,8 @@ class OfflineLibrary extends ChangeNotifier {
     _changed();
     try {
       await _background(true);
-      int? available;
-      try {
-        await _root.create(recursive: true);
-        available = free != null
-            ? await free()
-            : await channel.invokeMethod<int>('free', _root.path);
-      } on MissingPluginException {
-        // Platforms without a capacity API still report file write failures.
-      } on PlatformException {
-        available = null;
-      }
+      await _root.create(recursive: true);
+      final available = await (free ?? _available)();
       if (available != null && available < batch.remaining) {
         shortages[group] = batch.remaining - available;
         return;
@@ -200,7 +220,18 @@ class OfflineLibrary extends ChangeNotifier {
     final cancel = copy._abort = Completer<void>();
     copy.error = null;
     _changed();
+    var started = false;
     try {
+      if (!copy.entry.isPost) {
+        final space = await spaceFor(copy.entry);
+        if (cancel.isCompleted || _closed) return;
+        if (space.free != null && space.free! < space.remaining) {
+          copy.error =
+              'Недостаточно места. Освободите память устройства и повторите скачивание.';
+          return;
+        }
+      }
+      started = true;
       await _background(true);
       await _root.create(recursive: true);
       final entry = copy.entry;
@@ -270,7 +301,7 @@ class OfflineLibrary extends ChangeNotifier {
       }
     } finally {
       if (!cancel.isCompleted) cancel.complete();
-      await _background(false);
+      if (started) await _background(false);
       copy._abort = null;
       _changed();
     }
@@ -286,8 +317,7 @@ class OfflineLibrary extends ChangeNotifier {
     if (url == null) throw const FormatException();
     if (cancel.isCompleted) return;
     final part = copy.part;
-    var start = await part.exists() ? await part.length() : 0;
-    if (start >= entry.bytes) start = 0;
+    var start = await _offset(copy);
     final request = http.AbortableRequest(
       'GET',
       url,

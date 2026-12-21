@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:media_knowledge/design.dart';
+import 'package:media_knowledge/library.dart';
+import 'package:media_knowledge/library_api.dart';
 import 'package:media_knowledge/record_form.dart';
 import 'package:media_knowledge/settings.dart';
 import 'package:media_knowledge/record_links.dart';
@@ -8,6 +10,58 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   for (final theme in Brightness.values) {
+    testWidgets('Space, missing bytes and fallback in $theme', (tester) async {
+      tester.view.physicalSize = const Size(320, 690);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      const entry = VideoEntry(
+        'video',
+        'Очень длинное название записи с разбором занятия',
+        2 << 30,
+      );
+      const remaining = 1 << 29;
+      Future<void> render(int? free, {bool saved = true}) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: mediaTheme(theme),
+            builder: (ctx, child) => MediaQuery(
+              data: MediaQuery.of(
+                ctx,
+              ).copyWith(textScaler: TextScaler.linear(1.6)),
+              child: child!,
+            ),
+            home: Scaffold(
+              body: SingleChildScrollView(
+                child: DownloadPrompt(
+                  entry,
+                  saved ? remaining : entry.bytes,
+                  free,
+                  hasCopies: saved,
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      }
+
+      await render(1 << 30);
+      expect(find.text('Останется примерно'), findsOneWidget);
+      expect(find.text('512.0 МиБ'), findsNWidgets(2));
+      expect(find.text('Продолжить'), findsOneWidget);
+      await render(1 << 28);
+      expect(find.text('Не хватает'), findsOneWidget);
+      expect(find.text('Открыть скачанные'), findsOneWidget);
+      expect(find.text('Продолжить'), findsNothing);
+      await render(0, saved: false);
+      expect(find.text('Понятно'), findsOneWidget);
+      expect(find.text('Открыть скачанные'), findsNothing);
+      await render(null);
+      expect(find.textContaining('Не удалось узнать'), findsOneWidget);
+      expect(find.text('Продолжить'), findsOneWidget);
+    });
+
     for (final scale in [1.0, 1.6]) {
       testWidgets('Share actions use matching rectangles in $theme at $scale', (
         tester,
