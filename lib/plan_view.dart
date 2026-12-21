@@ -227,6 +227,130 @@ class _PlanSyncDetailsState extends State<_PlanSyncDetails> {
   );
 }
 
+String _reviewDate(int time) {
+  final date = DateTime.fromMillisecondsSinceEpoch(time);
+  String two(int value) => value.toString().padLeft(2, '0');
+  return '${two(date.day)}.${two(date.month)}.${date.year} · ${two(date.hour)}:${two(date.minute)}';
+}
+
+// A due date can pass while the plan or its sheet remains open.
+class _ReviewClock extends StatefulWidget {
+  const _ReviewClock(this.builder);
+  final Widget Function(DateTime now) builder;
+  @override
+  State<_ReviewClock> createState() => _ReviewClockState();
+}
+
+class _ReviewClockState extends State<_ReviewClock> {
+  late final Timer timer;
+  @override
+  void initState() {
+    super.initState();
+    timer = Timer.periodic(const Duration(seconds: 15), (_) => setState(() {}));
+  }
+
+  @override
+  void dispose() {
+    timer.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(DateTime.now());
+}
+
+class _ReviewSheet extends StatelessWidget {
+  const _ReviewSheet(this.model, this.id, this.name, this.check);
+  final LearningPlan model;
+  final String id;
+  final String name;
+  final VoidCallback check;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: model,
+    builder: (context, _) => _ReviewClock((now) {
+      if (!model.history.containsKey(id)) {
+        return const Text('Материал больше не доступен в истории.');
+      }
+      final step = model.reviews[id];
+      final canRate = step == null || step.due <= now.millisecondsSinceEpoch;
+      Widget choice(int grade, String label) {
+        final days = nextReview(step, grade, now).days;
+        final delay = switch (days) {
+          0 => 'через 10 мин',
+          1 => 'через день',
+          _ => 'через $days дн.',
+        };
+        return ListTile(
+          contentPadding: EdgeInsets.zero,
+          dense: true,
+          title: Text(label, style: const TextStyle(fontSize: 15)),
+          trailing: Text(delay),
+          onTap: () => model.rateReview(id, grade),
+        );
+      }
+
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(name, style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 12),
+          if (canRate) ...[
+            const Text(
+              'Вспомните ответ или повторите движение без подсказки. Затем сверьтесь с материалом.',
+            ),
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              onPressed: check,
+              icon: const Icon(LucideIcons.play, size: 16),
+              label: const Text('Свериться с материалом'),
+            ),
+            const SizedBox(height: 16),
+            Text(
+              'Как удалось вспомнить?',
+              style: Theme.of(context).textTheme.titleSmall,
+            ),
+            choice(1, 'Не вспомнил'),
+            choice(3, 'С трудом'),
+            choice(4, 'Вспомнил'),
+            choice(5, 'Легко'),
+            if (step == null || step.days <= 1)
+              Text(
+                'После первых двух успешных попыток интервалы будут зависеть от ваших оценок.',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+          ] else ...[
+            const Text('Следующее повторение'),
+            const SizedBox(height: 4),
+            Text(
+              _reviewDate(step.due),
+              style: Theme.of(context).textTheme.titleLarge,
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'Когда придёт время, откройте «Мой план» → «Обучение» → «По расписанию».',
+            ),
+            const SizedBox(height: 16),
+            FilledButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Готово'),
+            ),
+          ],
+          if (step != null)
+            TextButton(
+              onPressed: () {
+                model.stopReview(id);
+                Navigator.pop(context);
+              },
+              child: const Text('Отключить повторения'),
+            ),
+        ],
+      );
+    }),
+  );
+}
+
 class _PlanView extends StatelessWidget {
   _PlanView(this.library) {
     for (final copy in library.downloads.copies.values) {
@@ -277,15 +401,15 @@ class _PlanView extends StatelessWidget {
       ? LucideIcons.music
       : LucideIcons.video;
 
-  void open(String id) {
+  void open(String id, {bool checking = false}) {
     final item = entries[id]!;
     final clip = model.clips[id];
-    if (clip == null) {
+    if (clip == null && (!checking || item.isPost)) {
       library.play(item);
     } else {
       openShared(
         library.context,
-        RecordLink(item.id, start: clip['ms'], end: clip['end']),
+        RecordLink(item.id, start: clip?['ms'], end: clip?['end']),
         title(id),
         () => library.api.playback(item.id),
         format: item.format,
@@ -671,9 +795,53 @@ class _PlanView extends StatelessWidget {
     ),
   );
 
-  Widget empty(String text, {String? action}) => ListView(
+  void review(String id) {
+    panel<void>(
+      library.context,
+      'Интервальные повторения',
+      _ReviewSheet(model, id, title(id), () => open(id, checking: true)),
+      bottom: true,
+    );
+  }
+
+  Widget? schedule() {
+    final ids = completed.where(model.reviews.containsKey).toList();
+    if (ids.isEmpty) return null;
+    final steps = model.reviews;
+    int due(String id) => steps[id]!.due;
+    ids.sort((a, b) => due(a).compareTo(due(b)));
+    return _ReviewClock((now) {
+      bool ready(String id) => due(id) <= now.millisecondsSinceEpoch;
+      final count = ids.where(ready).length;
+      return ExpansionTile(
+        tilePadding: EdgeInsets.zero,
+        title: Text('По расписанию · ${ids.length}'),
+        subtitle: Text(
+          count > 0
+              ? 'Пора повторить · $count'
+              : 'Ближайшее ${_reviewDate(due(ids.first))}',
+        ),
+        children: [
+          for (final id in ids)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: Icon(icon(id), size: 18),
+              title: Text(title(id)),
+              subtitle: Text(
+                ready(id) ? 'Пора повторить' : _reviewDate(due(id)),
+              ),
+              trailing: const Icon(LucideIcons.chevronRight, size: 16),
+              onTap: () => review(id),
+            ),
+        ],
+      );
+    });
+  }
+
+  Widget empty(String text, {String? action, Widget? header}) => ListView(
     shrinkWrap: true,
     children: [
+      ?header,
       const SizedBox(height: 32),
       const Icon(LucideIcons.listOrdered, size: 27),
       Padding(
@@ -691,9 +859,15 @@ class _PlanView extends StatelessWidget {
   );
 
   Widget current() {
+    final scheduled = schedule();
     if (queue.isEmpty) {
       return empty(
-        completed.isEmpty ? 'Что будете проходить?' : 'Очередь пуста',
+        scheduled != null
+            ? 'В ручной очереди пока нет материалов'
+            : completed.isEmpty
+            ? 'Что будете проходить?'
+            : 'Очередь пуста',
+        header: scheduled,
         action: 'Составить план',
       );
     }
@@ -701,6 +875,7 @@ class _PlanView extends StatelessWidget {
     final today = model.today.where(entries.containsKey).toList();
     return ListView(
       children: [
+        ?scheduled,
         if (today.isNotEmpty)
           ExpansionTile(
             tilePadding: EdgeInsets.zero,
@@ -829,13 +1004,27 @@ class _PlanView extends StatelessWidget {
               trailing: const Icon(LucideIcons.chevronRight, size: 16),
             ),
             if (history)
-              TextButton(
-                onPressed: () => model.toggle(id),
-                child: Text(
-                  model.queue.contains(id)
-                      ? 'Убрать из плана'
-                      : 'На повторение',
-                ),
+              Wrap(
+                alignment: WrapAlignment.end,
+                children: [
+                  TextButton.icon(
+                    onPressed: () => review(id),
+                    icon: const Icon(LucideIcons.calendar, size: 16),
+                    label: Text(
+                      model.reviews.containsKey(id)
+                          ? 'Расписание'
+                          : 'Интервалы',
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () => model.toggle(id),
+                    child: Text(
+                      model.queue.contains(id)
+                          ? 'Убрать из плана'
+                          : 'На повторение',
+                    ),
+                  ),
+                ],
               ),
             const Divider(),
           ],

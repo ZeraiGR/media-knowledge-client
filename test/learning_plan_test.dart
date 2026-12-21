@@ -72,6 +72,7 @@ class Server {
           }
           data['queue'] = value['queue'];
           data['history'] = value['history'];
+          if (value.containsKey('reviews')) data['reviews'] = value['reviews'];
           data['collections'] = value['collections'];
           revision++;
         } else if (request.url.queryParameters['since'] == '$revision') {
@@ -453,6 +454,50 @@ void main() {
   );
 
   testWidgets(
+    'Schedule a clip from history and stop it without losing history',
+    (t) async {
+      t.view.physicalSize = const Size(320, 690);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.reset);
+      server.data['history'] = {
+        'video:part': {'completed': 100},
+      };
+      SharedPreferences.setMockInitialValues({});
+      await t.pumpWidget(server.app(await SharedPreferences.getInstance()));
+      await t.pumpAndSettle();
+      Future<void> tap(String label) async {
+        final item = find.text(label).first;
+        await t.ensureVisible(item);
+        await t.pumpAndSettle();
+        await t.tap(item);
+        await t.pumpAndSettle();
+      }
+
+      await tap('Мой план');
+      await tap('Пройденные');
+      await tap('Интервалы');
+      expect(find.text('через 10 мин'), findsOneWidget);
+      await tap('Вспомнил');
+      expect(find.text('Следующее повторение'), findsOneWidget);
+      expect(find.text('Вспомнил'), findsNothing);
+      await tap('Готово');
+      await t.pump(const Duration(seconds: 1));
+      await tap('Обучение');
+      expect(server.data['reviews']['video:part']['days'], 1);
+      expect(find.text('В ручной очереди пока нет материалов'), findsOneWidget);
+      await tap('По расписанию · 1');
+      await tap('Первый поворот');
+      await tap('Отключить повторения');
+      await t.pump(const Duration(seconds: 1));
+      await t.pumpAndSettle();
+      expect(server.data['reviews'], isEmpty);
+      expect(server.data['history'], contains('video:part'));
+      expect(find.text('По расписанию · 1'), findsNothing);
+      await t.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
     'Offline plan details retry at 320dp stays open until confirmed',
     (t) async {
       t.view.physicalSize = const Size(320, 690);
@@ -501,6 +546,70 @@ void main() {
     await plan.refresh();
     expect(plan.awaitingConfirmation, isFalse);
   });
+  test('SM-2 schedule adapts to recall and resets after a miss', () {
+    final start = DateTime.utc(2026, 1, 1);
+    final first = nextReview(null, 4, start);
+    expect(first.days, 1);
+    final second = nextReview(first, 4, start.add(const Duration(days: 1)));
+    expect(second.days, 6);
+    final third = nextReview(second, 4, start.add(const Duration(days: 7)));
+    expect(third.days, 15);
+    final hard = nextReview(first, 3, start);
+    final easy = nextReview(first, 5, start);
+    expect(nextReview(hard, 4, start).days, 15);
+    expect(nextReview(easy, 4, start).days, 16);
+    final missed = nextReview(third, 1, start);
+    expect(missed.due - missed.answered, 600000);
+    expect(nextReview(missed, 4, start).days, 1);
+    expect(() => nextReview(null, 6, start), throwsArgumentError);
+  });
+
+  test(
+    'Offline dates survive restart, races, manual replays, opt out and deletion',
+    () async {
+      const key = 'video:part';
+      final phone = await device();
+      phone.assess(key, mastered: true);
+      await phone.refresh();
+      expect(phone.reviews, isEmpty);
+      final desktop = await device();
+      server.offline = true;
+      final now = DateTime.now();
+      phone.rateReview(key, 1, at: now);
+      await phone.refresh();
+      expect(phone.edits.single.detail, 'Назначено повторение');
+      final restored = LearningPlan(phone.api, phone.prefs);
+      expect(restored.reviews[key]?.days, 0);
+      restored.rateReview(key, 4, at: now);
+      expect(restored.reviews[key]?.days, 0);
+      server.offline = false;
+      await restored.refresh();
+      await desktop.refresh();
+      expect(desktop.reviews, restored.reviews);
+      server.offline = true;
+      final due = now.add(const Duration(minutes: 10));
+      desktop.rateReview(key, 4, at: due);
+      restored.rateReview(key, 5, at: due);
+      await desktop.refresh();
+      await restored.refresh();
+      server.offline = false;
+      await desktop.refresh();
+      await restored.refresh();
+      expect(desktop.reviews, restored.reviews);
+      expect(restored.reviews[key]?.days, 1);
+      restored.stopReview(key);
+      await restored.refresh();
+      await desktop.refresh();
+      expect(desktop.reviews, isEmpty);
+      expect(desktop.history, contains(key));
+      desktop.rateReview(key, 4);
+      await desktop.refresh();
+      desktop.forget({'video'});
+      await desktop.refresh();
+      expect(desktop.reviews, isEmpty);
+    },
+  );
+
   test('An edit while the first write is in flight is preserved', () async {
     final plan = await device();
     server.gate = Completer<void>();

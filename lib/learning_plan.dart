@@ -77,22 +77,81 @@ class ClipCollection {
   }
 }
 
+// SM-2 intervals, with a ten-minute retry after a missed recall.
+// Ease is in hundredths. The due timestamp travels unchanged across devices.
+typedef ReviewStep = ({int answered, int due, int days, int ease, int grade});
+
+ReviewStep nextReview(ReviewStep? prior, int grade, DateTime now) {
+  if (!const [1, 3, 4, 5].contains(grade)) throw ArgumentError.value(grade);
+  final ease = prior?.ease ?? 250;
+  final interval = prior?.days ?? 0;
+  final days = grade == 1
+      ? 0
+      : interval == 0
+      ? 1
+      : interval == 1
+      ? 6
+      : min(3650, (interval * ease + 99) ~/ 100);
+  final next = days == 0
+      ? now.add(const Duration(minutes: 10))
+      : now.add(Duration(days: days));
+  final adjustment = switch (grade) {
+    3 => -14,
+    5 => 10,
+    _ => 0,
+  };
+  return (
+    answered: now.millisecondsSinceEpoch,
+    due: next.millisecondsSinceEpoch,
+    days: days,
+    ease: (ease + adjustment).clamp(130, 300),
+    grade: grade,
+  );
+}
+
 class _Progress {
-  const _Progress(this.queue, this.history, [this.collections = const {}]);
+  const _Progress(
+    this.queue,
+    this.history, [
+    this.collections = const {},
+    this.reviews = const {},
+  ]);
+  final Map<String, ReviewStep> reviews;
   final Map<String, ClipCollection> collections;
   factory _Progress.read(Map json) => _Progress(
     List<String>.from(json['queue'] ?? []),
     _rows(json['history']),
     ClipCollection.read(json['collections']),
+    {
+      for (final e in _rows(json['reviews']).entries)
+        e.key: (
+          answered: e.value['answered'],
+          due: e.value['due'],
+          days: e.value['days'],
+          ease: e.value['ease'],
+          grade: e.value['grade'],
+        ),
+    },
   );
   final List<String> queue;
   final PlanRows history;
   Map<String, Object> toJson() => {
     'queue': queue,
     'history': history,
+    if (reviews.isNotEmpty)
+      'reviews': reviews.map(
+        (id, r) => MapEntry(id, {
+          'answered': r.answered,
+          'due': r.due,
+          'days': r.days,
+          'ease': r.ease,
+          'grade': r.grade,
+        }),
+      ),
     'collections': collections.values.map((c) => c.toJson()).toList(),
   };
   bool same(_Progress other) =>
+      mapEquals(reviews, other.reviews) &&
       collections.length == other.collections.length &&
       collections.values.every(
         (c) =>
@@ -132,6 +191,18 @@ class _Progress {
         };
       }
     }
+    // Each answer sets an absolute next step. Do not advance twice when
+    // both devices answered the same prompt before they reconnected.
+    final schedule = {...remote.reviews};
+    for (final id in {...base.reviews.keys, ...reviews.keys}) {
+      if (base.reviews[id] == reviews[id]) continue;
+      if (reviews[id] == null) {
+        schedule.remove(id);
+      } else if (remote.reviews[id] == base.reviews[id]) {
+        schedule[id] = reviews[id]!;
+      }
+    }
+    schedule.removeWhere((key, _) => !combined.containsKey(key));
     return _Progress(
       ordered.where((id) {
         if (old.contains(id)) return keep.contains(id);
@@ -149,6 +220,7 @@ class _Progress {
       }).toList(),
       combined,
       ClipCollection.merge(base.collections, collections, remote.collections),
+      schedule,
     );
   }
 }
@@ -289,6 +361,27 @@ class LearningPlan extends ChangeNotifier {
 
   void _store(ClipCollection c) =>
       _change(_Progress(queue, history), groups: {...collections, c.id: c});
+  Map<String, ReviewStep> get reviews => _local.reviews;
+  void rateReview(String key, int grade, {DateTime? at}) {
+    final item = history[key];
+    if (item == null) return;
+    final now = at ?? DateTime.now();
+    final previous = reviews[key];
+    if (previous != null && previous.due > now.millisecondsSinceEpoch) return;
+    final step = nextReview(previous, grade, now);
+    final updated = {...history};
+    if (grade >= 3) {
+      updated[key] = {...item, 'reviewed': max(last(key), step.answered)};
+    }
+    _change(_Progress(queue, updated), schedule: {...reviews, key: step});
+  }
+
+  void stopReview(String key) {
+    if (reviews.containsKey(key)) {
+      _change(_Progress(queue, history), schedule: {...reviews}..remove(key));
+    }
+  }
+
   PlanRows get history => _local.history;
   bool get pending => !_local.same(_base);
   // Compare the unsent snapshot to the server revision, never to the last tap.
@@ -324,6 +417,13 @@ class LearningPlan extends ChangeNotifier {
           !after.contains(key) &&
           details.isEmpty) {
         details.add('Убрано из очереди');
+      }
+      if (_base.reviews[key] != reviews[key]) {
+        details.add(
+          reviews.containsKey(key)
+              ? 'Назначено повторение'
+              : 'Повторения отключены',
+        );
       }
       if (details.isNotEmpty) {
         edits.add((title: _title(key), detail: details.join(' · ')));
@@ -445,8 +545,14 @@ class LearningPlan extends ChangeNotifier {
     );
   }
 
-  void _change(_Progress next, {Map<String, ClipCollection>? groups}) {
-    _local = _Progress(next.queue, next.history, groups ?? collections);
+  void _change(
+    _Progress next, {
+    Map<String, ClipCollection>? groups,
+    Map<String, ReviewStep>? schedule,
+  }) {
+    final kept = {...(schedule ?? reviews)}
+      ..removeWhere((id, _) => !next.history.containsKey(id));
+    _local = _Progress(next.queue, next.history, groups ?? collections, kept);
     _save();
     notifyListeners();
     unawaited(refresh());
@@ -456,6 +562,8 @@ class LearningPlan extends ChangeNotifier {
     // Only keep names needed for offline summaries, scoped to this server.
     final previous = _base.queue.toSet(), next = queue.toSet();
     final keys = <String>{
+      for (final key in {...reviews.keys, ..._base.reviews.keys})
+        if (reviews[key] != _base.reviews[key]) key,
       ...previous.difference(next),
       ...next.difference(previous),
       for (final key in {...history.keys, ..._base.history.keys})
@@ -515,7 +623,14 @@ class LearningPlan extends ChangeNotifier {
         if (waitingForNotes) break;
         _writing = write;
         final response = write
-            ? await api.plan(data: {'revision': _revision!, ...sent.toJson()})
+            ? await api.plan(
+                data: {
+                  'revision': _revision!,
+                  ...sent.toJson(),
+                  if (sent.reviews.isEmpty && _base.reviews.isNotEmpty)
+                    'reviews': <String, Object>{},
+                },
+              )
             : await api.plan(since: _revision);
         _writing = false;
         if (_closed) return;
@@ -528,6 +643,12 @@ class LearningPlan extends ChangeNotifier {
               (collections.isNotEmpty || _base.collections.isNotEmpty)) {
             throw const FormatException(
               'Update the server before syncing collections',
+            );
+          }
+          if (!response.containsKey('reviews') &&
+              (reviews.isNotEmpty || _base.reviews.isNotEmpty)) {
+            throw const FormatException(
+              'Update the server before syncing reviews',
             );
           }
           final remote = _Progress.read(response);
