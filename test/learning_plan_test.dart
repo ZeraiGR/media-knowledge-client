@@ -373,6 +373,52 @@ void main() {
     },
   );
   test(
+    'Offline session results survive a restart and a concurrent collection reorder',
+    () async {
+      const video = 'video:part', audio = 'audio:beat';
+      server.data['clips'][audio] = {
+        'id': 'beat',
+        'name': 'Ритм',
+        'tab': 2,
+        'ms': 1000,
+        'end': 4500,
+      };
+      final phone = await device();
+      final group = phone.createCollection(
+        'Занятие',
+        video,
+        phone.clips[video]!,
+      );
+      phone.addClip(group, audio, phone.clips[audio]!);
+      phone.saveStep(group, audio);
+      await phone.refresh();
+      final desktop = await device();
+
+      server.offline = true;
+      phone.saveStep(group, '');
+      phone.assess(video, mastered: true);
+      phone.assess(audio, mastered: false);
+      await phone.refresh();
+      final restored = LearningPlan(phone.api, phone.prefs);
+      expect(restored.pending, isTrue);
+      expect(restored.collections[group]!.resume, isEmpty);
+
+      server.offline = false;
+      desktop.moveClip(group, audio, 0);
+      await desktop.refresh();
+      expect(desktop.collections[group]!.resume, audio);
+      await restored.refresh();
+      await desktop.refresh();
+      for (final plan in [restored, desktop]) {
+        expect(plan.pending, isFalse);
+        expect(plan.collections[group]!.ids, [audio, video]);
+        expect(plan.collections[group]!.resume, isEmpty);
+        expect(plan.today, [audio]);
+        expect(plan.history.keys, [video]);
+      }
+    },
+  );
+  test(
     'Pending edits survive restart, exclude undo and clear only after acknowledgement',
     () async {
       final initial = await device();
