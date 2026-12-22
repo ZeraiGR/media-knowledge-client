@@ -402,6 +402,17 @@ class _ProfileFormState extends State<ProfileForm> {
     child: AbsorbPointer(absorbing: saving, child: fields(context)),
   );
 
+  String? get message {
+    if (error != null) return error;
+    if (name.trim() == 'Вы') {
+      return 'Введите своё имя. Подпись «Вы» появится в ленте автоматически.';
+    }
+    if (widget.pending && photo == widget.photo) {
+      return 'Изменение фото сохранено на устройстве. Синхронизация ещё не завершена.';
+    }
+    return null;
+  }
+
   Widget fields(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
@@ -490,33 +501,32 @@ class _ProfileFormState extends State<ProfileForm> {
                     hintText: 'Ваше имя',
                   ),
                 ),
+                if (widget.login case final login? when login.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    login,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
         ],
       ),
-      const SizedBox(height: 16),
-      if (widget.login case final login?) ...[
+      if (message case final text?) ...[
+        const SizedBox(height: 12),
         Text(
-          'Владелец · $login',
-          style: const TextStyle(fontWeight: FontWeight.w500, fontSize: 14),
+          text,
+          style: TextStyle(
+            fontSize: 13,
+            color: error == null
+                ? Theme.of(context).colorScheme.onSurfaceVariant
+                : Theme.of(context).colorScheme.error,
+          ),
         ),
-        const SizedBox(height: 6),
       ],
-      Text(
-        error ??
-            (name.trim() == 'Вы'
-                ? 'Введите своё имя. Подпись «Вы» появится в ленте автоматически.'
-                : widget.pending && photo == widget.photo
-                ? 'Изменение фото сохранено на устройстве. Синхронизация ещё не завершена.'
-                : 'Имя и фото синхронизируются между вашими устройствами.'),
-        style: TextStyle(
-          fontSize: 13,
-          color: error == null
-              ? Theme.of(context).colorScheme.onSurfaceVariant
-              : Theme.of(context).colorScheme.error,
-        ),
-      ),
       const SizedBox(height: 20),
       FilledButton(
         onPressed:

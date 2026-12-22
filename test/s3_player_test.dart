@@ -1200,10 +1200,25 @@ void main() {
       expect(track().timeline.titleAt(4000), 'Движение');
       await tap(find.byTooltip('Действия с фрагментом: Движение'));
       await tap(find.text('Поделиться'));
-      expect(
-        find.text('mediaknowledge://video/$videoId?start=3000&end=8000'),
-        findsOneWidget,
-      );
+      final fragmentUrl = 'mediaknowledge://video/$videoId?start=3000&end=8000';
+      expect(find.text(fragmentUrl), findsNothing);
+      expect(find.textContaining('Tailscale'), findsNothing);
+      expect(find.byTooltip('Предпросмотр'), findsOneWidget);
+      final messenger = tester.binding.defaultBinaryMessenger;
+      String? copied, shared;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') copied = call.arguments['text'];
+        return null;
+      });
+      messenger.setMockMethodCallHandler(linkChannel, (call) async {
+        if (call.method == 'share') shared = call.arguments;
+        return null;
+      });
+      await tap(find.text('Копировать'));
+      expect(copied, fragmentUrl);
+      expect(find.text('Ссылка скопирована'), findsOneWidget);
+      await tap(find.widgetWithText(FilledButton, 'Поделиться'));
+      expect(shared, fragmentUrl);
       await tap(find.byTooltip('Закрыть').last);
       await tap(find.byTooltip('Действия с фрагментом: Движение'));
       await tap(find.text('Редактировать'));

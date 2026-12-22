@@ -119,27 +119,31 @@ Future<void> showSharing(
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(fontWeight: FontWeight.w600),
             ),
-            const SizedBox(height: 10),
-            if (!isPost)
-              DropdownButton<int>(
-                value: choice,
-                isExpanded: true,
-                items: [
-                  for (final (index, v) in choices.indexed)
-                    DropdownMenuItem(
-                      value: index,
-                      child: Text(v.label, overflow: TextOverflow.ellipsis),
+            if (!isPost) ...[
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: DropdownButton<int>(
+                      value: choice,
+                      isExpanded: true,
+                      items: [
+                        for (final (index, v) in choices.indexed)
+                          DropdownMenuItem(
+                            value: index,
+                            child: Text(
+                              v.label,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                      ],
+                      onChanged: (v) => update(() {
+                        choice = v!;
+                        feedback = null;
+                      }),
                     ),
-                ],
-                onChanged: (v) => update(() {
-                  choice = v!;
-                  feedback = null;
-                }),
-              ),
-            Row(
-              children: [
-                const Expanded(child: Text('Личная ссылка')),
-                if (!isPost)
+                  ),
+                  const SizedBox(width: 8),
                   IconButton(
                     tooltip: 'Предпросмотр',
                     icon: const Icon(LucideIcons.eye, size: 18),
@@ -151,14 +155,9 @@ Future<void> showSharing(
                       format: format,
                     ),
                   ),
-              ],
-            ),
-            SelectableText(text, style: const TextStyle(fontSize: 13)),
-            const SizedBox(height: 12),
-            const Text(
-              'Откроется только на устройствах с доступом к вашей медиатеке через Tailscale.',
-              style: TextStyle(fontSize: 13),
-            ),
+                ],
+              ),
+            ],
             if (feedback != null)
               Padding(
                 padding: const EdgeInsets.only(top: 10),
@@ -184,7 +183,7 @@ Future<void> showSharing(
                       if (ctx.mounted) {
                         update(
                           () => feedback =
-                              'Выделите ссылку и скопируйте вручную.',
+                              'Не удалось скопировать. Попробуйте «Поделиться».',
                         );
                       }
                     }

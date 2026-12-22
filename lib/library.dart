@@ -19,6 +19,7 @@ import 'fragment_editor.dart' show clipTime;
 import 'record_form.dart';
 import 'posts.dart';
 import 'record_links.dart';
+import 'release_history.dart';
 import 's3_player.dart';
 import 'study_sync.dart';
 import 'transcript_search.dart';
@@ -1289,6 +1290,7 @@ class _VideoLibraryState extends State<VideoLibrary>
           widget.toggleTheme,
           arrow: false,
         ),
+        const ReleaseHistoryPreference(),
         Preference(
           LucideIcons.info,
           'О приложении и обновления',

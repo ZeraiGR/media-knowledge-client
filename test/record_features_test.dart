@@ -138,6 +138,7 @@ void main() {
                   ProfileForm(
                     '',
                     photo,
+                    login: 'owner@example.org',
                     onSave: (name, bytes) async {
                       if (!failedOnce) {
                         failedOnce = true;
@@ -161,6 +162,16 @@ void main() {
     }
 
     await tap(find.text('Открыть'));
+    final email = find.text('owner@example.org');
+    expect(
+      tester.getTopLeft(email).dx,
+      tester.getTopLeft(find.byType(TextFormField)).dx,
+    );
+    expect(
+      tester.getTopLeft(email).dy,
+      greaterThan(tester.getBottomLeft(find.byType(TextFormField)).dy),
+    );
+    expect(find.textContaining('синхронизируются'), findsNothing);
     final editPhoto = find.byTooltip('Изменить фото профиля');
     expect(tester.getSize(editPhoto), const Size.square(44));
     expect(
@@ -219,7 +230,15 @@ void main() {
       await tap(find.text('Отмена'));
       expect(RecordTabs.load(prefs).visible, [0, 1, 2, 3]);
       await tap(find.text('Настроить'));
-      await tap(find.byTooltip('Выше · Метки'));
+      expect(find.byTooltip('Выше · Метки'), findsNothing);
+      expect(find.byTooltip('Ниже · Метки'), findsNothing);
+      final handles = find.byType(ReorderableDragStartListener);
+      await tester.timedDrag(
+        handles.at(1),
+        tester.getCenter(handles.first) - tester.getCenter(handles.at(1)),
+        const Duration(milliseconds: 600),
+      );
+      await tester.pumpAndSettle();
       for (final name in ['Заметки', 'Фрагменты', 'Транскрипция']) {
         await tap(find.byTooltip('Скрыть · $name'));
       }

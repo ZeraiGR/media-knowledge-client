@@ -84,28 +84,6 @@ Future<RecordTabs?> chooseTabs(BuildContext context, SharedPreferences prefs) {
                         style: const TextStyle(fontSize: 14),
                       ),
                     ),
-                    for (final delta in [-1, 1])
-                      IconButton(
-                        tooltip:
-                            (delta < 0 ? 'Выше · ' : 'Ниже · ') + tabNames[id],
-                        constraints: const BoxConstraints.tightFor(
-                          width: 34,
-                          height: 44,
-                        ),
-                        padding: EdgeInsets.zero,
-                        onPressed:
-                            saving ||
-                                index + delta < 0 ||
-                                index + delta >= draft.order.length
-                            ? null
-                            : () => move(index, index + delta),
-                        icon: Icon(
-                          delta < 0
-                              ? LucideIcons.chevronUp
-                              : LucideIcons.chevronDown,
-                          size: 17,
-                        ),
-                      ),
                     IconButton(
                       tooltip:
                           (visible ? 'Скрыть · ' : 'Показать · ') +

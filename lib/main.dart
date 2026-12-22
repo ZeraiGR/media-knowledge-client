@@ -10,6 +10,7 @@ import 'library.dart';
 import 'owner_profile.dart';
 import 's3_player.dart';
 import 'record_links.dart';
+import 'release_history.dart';
 
 import 'design.dart';
 import 'settings.dart';
@@ -237,6 +238,7 @@ class _MediaKnowledgeAppState extends State<MediaKnowledgeApp>
                     );
                   }),
                   const SizedBox(height: 18),
+                  const ReleaseHistoryPreference(),
                   Preference(
                     LucideIcons.info,
                     'О приложении и обновления',
